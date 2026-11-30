@@ -123,7 +123,7 @@ async function main() {
     process.exit(1);
   }
 
-  // 关掉所有覆盖层，露出纯 3D 画面
+  // 关掉覆盖层，露出纯 3D 画面（HUD 单独控制）
   const hideOverlays = `(() => {
     for (const el of document.querySelectorAll('.layer.overlay, #screen-start, .screen')) {
       el.classList.add('hidden');
@@ -131,6 +131,12 @@ async function main() {
     }
     for (const el of document.querySelectorAll('.hud, #hud, .hud-layer')) {
       el.style.display = 'none';
+    }
+    return 1;
+  })()`;
+  const showHud = `(() => {
+    for (const el of document.querySelectorAll('.hud, #hud, .hud-layer')) {
+      el.style.display = '';
     }
     return 1;
   })()`;
@@ -166,6 +172,7 @@ async function main() {
       if (btn) btn.click();
       return 1;
     })()`);
+    await cdp.eval(showHud);
     await sleep(6000);
     await cdp.shot(join(OUT, `02-骑行.png`));
     await sleep(3500);
