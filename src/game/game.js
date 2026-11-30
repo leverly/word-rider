@@ -170,6 +170,10 @@ export class Game {
   pause() {
     if (![STATE.RIDING, STATE.FEEDBACK, STATE.COUNTDOWN].includes(this.state)) return;
     this._prevState = this.state;
+    if (this._feedbackTimeout) {
+      clearTimeout(this._feedbackTimeout);
+      this._feedbackTimeout = null;
+    }
     this.state = STATE.PAUSED;
     this.audio.bgm.stop();
     this.audio.voice.stop();
@@ -180,8 +184,11 @@ export class Game {
 
   resume() {
     if (this.state !== STATE.PAUSED) return;
-    this.state = this._prevState || STATE.RIDING;
-    if (this.state === STATE.RIDING) this.audio.bgm.start();
+    this.state = this._prevState === STATE.FEEDBACK ? STATE.RIDING : (this._prevState || STATE.RIDING);
+    if (this.state === STATE.RIDING) {
+      this.timeScale = 1;
+      this.audio.bgm.start();
+    }
     this.onEvent('state', this.state);
   }
 
