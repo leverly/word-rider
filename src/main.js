@@ -294,7 +294,7 @@ async function main() {
     }
     ui.showRoundEnd(payload, async (action) => {
       if (action === 'next') {
-        if (profile.data.equipped.route === 'tour') {
+        if (activeRoute === 'tour') {
           const nextW = TOUR_WEATHERS[(game.roundIndex + 1) % TOUR_WEATHERS.length];
           await world.setWeather(nextW);
         }
@@ -335,6 +335,7 @@ async function main() {
   }
 
   /* ── 流程控制 ── */
+  let activeRoute = profile.data.equipped.route || 'day';
   async function startRun(opts) {
     const runOpts = { ...opts };
     if (runOpts.mode === 'mistakes' && !runOpts.mistakeIds) {
@@ -349,10 +350,11 @@ async function main() {
     }
     lastOpts = { ...runOpts };
     matchFinalized = false;
+    activeRoute = profile.data.equipped.route || 'day';
     sfx.init();
     sfx.resume();
 
-    if (profile.data.equipped.route === 'tour') {
+    if (activeRoute === 'tour') {
       await world.setWeather(TOUR_WEATHERS[0]);
     }
     world.setGarageView(false);
