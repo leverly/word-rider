@@ -116,27 +116,43 @@ export const WEATHERS = {
 export const WEATHER_ORDER = ['day', 'night', 'rain', 'snow'];
 export const DEFAULT_WEATHER = 'day';
 
-/* 配色方案：只保留最能出效果的两种座驾各 2 色 */
+/* 配色方案：两种座驾各 4 色（含车库解锁涂装） */
 export const PALETTES = {
   bike: [
-    { id: 'teal', name: '青碧', swatch: '#1fb3ab',
+    { id: 'teal', name: '青碧', swatch: '#1fb3ab', price: 0,
       frame: [0.055, 0.615, 0.596], frameDark: [0.030, 0.430, 0.420],
       accent: [1.000, 0.708, 0.278], rim: [0.760, 0.790, 0.830],
       metal: [0.620, 0.650, 0.700], seat: [0.075, 0.088, 0.115] },
-    { id: 'coral', name: '珊瑚', swatch: '#f2705a',
+    { id: 'coral', name: '珊瑚', swatch: '#f2705a', price: 120,
       frame: [0.850, 0.230, 0.180], frameDark: [0.620, 0.140, 0.110],
       accent: [0.145, 0.620, 0.780], rim: [0.900, 0.910, 0.920],
       metal: [0.700, 0.720, 0.750], seat: [0.085, 0.075, 0.085] },
+    { id: 'sakura', name: '樱粉', swatch: '#ff8fb1', price: 220,
+      frame: [0.940, 0.460, 0.620], frameDark: [0.720, 0.280, 0.440],
+      accent: [1.000, 0.880, 0.520], rim: [0.960, 0.920, 0.940],
+      metal: [0.780, 0.750, 0.780], seat: [0.220, 0.140, 0.180] },
+    { id: 'gold', name: '鎏金', swatch: '#f5b82e', price: 400,
+      frame: [0.920, 0.660, 0.120], frameDark: [0.680, 0.440, 0.060],
+      accent: [0.160, 0.220, 0.340], rim: [0.980, 0.860, 0.460],
+      metal: [0.840, 0.760, 0.520], seat: [0.110, 0.095, 0.085] },
   ],
   scooter: [
-    { id: 'midnight', name: '墨夜', swatch: '#2b3550',
+    { id: 'midnight', name: '墨夜', swatch: '#2b3550', price: 0,
       frame: [0.105, 0.155, 0.255], frameDark: [0.070, 0.105, 0.180],
       accent: [1.000, 0.470, 0.230], rim: [0.760, 0.790, 0.830],
       metal: [0.640, 0.670, 0.720], seat: [0.130, 0.150, 0.190] },
-    { id: 'mint', name: '薄荷', swatch: '#3cc9a0',
+    { id: 'mint', name: '薄荷', swatch: '#3cc9a0', price: 120,
       frame: [0.110, 0.700, 0.520], frameDark: [0.060, 0.480, 0.360],
       accent: [0.115, 0.140, 0.200], rim: [0.800, 0.830, 0.850],
       metal: [0.700, 0.730, 0.760], seat: [0.110, 0.130, 0.150] },
+    { id: 'sakura', name: '樱粉', swatch: '#ff8fb1', price: 220,
+      frame: [0.940, 0.460, 0.620], frameDark: [0.720, 0.280, 0.440],
+      accent: [1.000, 0.880, 0.520], rim: [0.960, 0.920, 0.940],
+      metal: [0.780, 0.750, 0.780], seat: [0.220, 0.140, 0.180] },
+    { id: 'gold', name: '鎏金', swatch: '#f5b82e', price: 400,
+      frame: [0.920, 0.660, 0.120], frameDark: [0.680, 0.440, 0.060],
+      accent: [0.160, 0.220, 0.340], rim: [0.980, 0.860, 0.460],
+      metal: [0.840, 0.760, 0.520], seat: [0.110, 0.095, 0.085] },
   ],
 };
 

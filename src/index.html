@@ -14,16 +14,28 @@
 <!-- HUD -->
 <div id="hud" class="layer"></div>
 
-<!-- 情绪气泡层（鹈鹕的心情，第一人称也能看到） -->
+<!-- 情绪气泡与飘字层 -->
 <div id="hud-emotes" class="layer"></div>
+
+<!-- 顶部轻量 Toast 通知层（任务完成 / 成就解锁 / 打卡奖励） -->
+<div id="toast-layer" class="layer"></div>
 
 <!-- 倒计时 -->
 <div id="countdown" class="layer overlay"></div>
 
-<!-- 开始页 -->
-<div id="screen-start" class="layer overlay screen"></div>
+<!-- 透明 3D 开始页 -->
+<div id="screen-start" class="layer overlay screen start-live"></div>
 
-<!-- 暂停 -->
+<!-- 车库装扮抽屉 -->
+<div id="drawer-garage" class="layer drawer-wrap"></div>
+
+<!-- 任务与成就弹窗 -->
+<div id="modal-missions" class="layer modal-wrap"></div>
+
+<!-- 错题本弹窗 -->
+<div id="modal-mistakes" class="layer modal-wrap"></div>
+
+<!-- 暂停与设置 -->
 <div id="screen-pause" class="layer overlay screen"></div>
 
 <!-- 轮间过渡 -->
@@ -36,8 +48,9 @@
 <div id="loading" class="layer overlay boot">
   <div class="boot-inner">
     <div class="boot-word">词速骑行</div>
+    <div class="boot-sub">WORD RIDER · 3D 沉浸背词</div>
     <div class="boot-bar"><i></i></div>
-    <div class="boot-hint" id="boot-hint">正在载入题库…</div>
+    <div class="boot-hint" id="boot-hint">正在构建 3D 赛道…</div>
   </div>
 </div>
 

@@ -52,7 +52,10 @@ export class Game {
   reset(options = {}) {
     this.options = {
       includeNew: true, gear: 2,
-      rounds: CONFIG.roundsPerMatch, ...options,
+      rounds: CONFIG.roundsPerMatch,
+      mode: 'standard',
+      mistakeIds: null,
+      ...options,
     };
 
     // ── 多轮比赛状态 ──
@@ -61,10 +64,10 @@ export class Game {
     this.roundResults = [];       // 每轮汇总
     this._roundRecorded = -1;     // 已记录成绩的轮次，防止重复
 
-    this._roundRecorded = -1;   // 新一轮可以记录
     this.elapsed = 0;
     this.remaining = CONFIG.durationSec;
     this.score = 0;
+    this.coinsEarned = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this._milestones = new Set();
@@ -114,6 +117,26 @@ export class Game {
   }
 
   rebuildQueue() {
+    if (this.options.mode === 'mistakes' && this.options.mistakeIds?.length) {
+      const idSet = new Set(this.options.mistakeIds);
+      const pool = this.bank.vocab.filter(v => idSet.has(v.id));
+      if (pool.length) {
+        const list = [];
+        while (list.length < Math.max(24, pool.length * 2)) {
+          const shuffled = pool.slice().sort(() => this.rng() - 0.5);
+          for (const v of shuffled) {
+            list.push({
+              id: v.id, kind: 'vocab', source: v,
+              star: this.rng() < CONFIG.starRatio,
+              answerIndex: spreadAnswerIndex(list.length, this.rng),
+            });
+          }
+        }
+        this.queue = list;
+        this.qIndex = 0;
+        return;
+      }
+    }
     const batch = buildBatch(this.bank, this.srs, {
       includeNew: this.options.includeNew,
       rng: this.rng,
@@ -147,6 +170,10 @@ export class Game {
   pause() {
     if (![STATE.RIDING, STATE.FEEDBACK, STATE.COUNTDOWN].includes(this.state)) return;
     this._prevState = this.state;
+    if (this._feedbackTimeout) {
+      clearTimeout(this._feedbackTimeout);
+      this._feedbackTimeout = null;
+    }
     this.state = STATE.PAUSED;
     this.audio.bgm.stop();
     this.audio.voice.stop();
@@ -157,8 +184,11 @@ export class Game {
 
   resume() {
     if (this.state !== STATE.PAUSED) return;
-    this.state = this._prevState || STATE.RIDING;
-    if (this.state === STATE.RIDING) this.audio.bgm.start();
+    this.state = this._prevState === STATE.FEEDBACK ? STATE.RIDING : (this._prevState || STATE.RIDING);
+    if (this.state === STATE.RIDING) {
+      this.timeScale = 1;
+      this.audio.bgm.start();
+    }
     this.onEvent('state', this.state);
   }
 
@@ -216,6 +246,7 @@ export class Game {
     this.elapsed = 0;
     this.remaining = CONFIG.durationSec;
     this.score = 0;
+    this.coinsEarned = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this.gear = this.options.gear;
@@ -264,6 +295,7 @@ export class Game {
       accuracy: acc,
       maxCombo: this.maxCombo,
       starsEarned: this.starsEarned,
+      coinsEarned: this.coinsEarned,
       seconds: CONFIG.durationSec - this.remaining,
       reviewed: new Set(this.log.map(l => l.id)).size,
       upgraded: this.log.filter(l => l.correct && l.decisive).length,
@@ -312,10 +344,12 @@ export class Game {
       accuracy: totalAnswered ? totalCorrect / totalAnswered : 0,
       maxCombo: Math.max(...rounds.map(r => r.maxCombo), 0),
       starsEarned: rounds.reduce((a, r) => a + r.starsEarned, 0),
+      coinsEarned: rounds.reduce((a, r) => a + (r.coinsEarned || 0), 0),
       reviewed: new Set(rounds.flatMap(r => r.mistakes.map(m => m.id))).size,
       upgraded: rounds.reduce((a, r) => a + r.upgraded, 0),
-      // 错题汇总（去重）
+      // 错题汇总（展示去重 + 原始列表供错题本累计次数）
       mistakes: dedupeMistakes(rounds.flatMap(r => r.mistakes)),
+      rawMistakes: rounds.flatMap(r => r.mistakes),
       seconds: rounds.reduce((a, r) => a + r.seconds, 0),
     };
   }
@@ -509,6 +543,7 @@ export class Game {
     this.audio.sfx.setWind(windLevel);
     this.audio.sfx.setEngine?.(windLevel, this.gear, this.active.boost > 0);
     this.audio.bgm.setIntensity(clamp(this.gear / 4, 0, 1));
+    this.audio.bgm.setCombo?.(this.combo);
     this.audio.bgm.setRush(this.remaining <= 10);
 
     if (this.remaining <= 0) {
@@ -591,11 +626,8 @@ export class Game {
       g.gateObj.group.position.z = g.z;
       g.gateObj.update(dt);
 
-      // 过门后门架继续逼近相机。第一人称镜头在 z≈-2.8，
-      // 门一旦越过镜头（z > rideZ）就会在身后被大 FOV 拉成糊屏色块，
-      // 所以只保留「镜头之前」的部分。
-      const camZ = CONFIG.bikeZ - 0.55;
-      g.gateObj.group.visible = g.z > -260 && g.z <= camZ;
+      // 过门后门架继续逼近相机，越过 gatePassHideZ 后停止渲染以免撑满屏幕
+      g.gateObj.group.visible = g.z > -260 && g.z <= CONFIG.gatePassHideZ;
     }
 
     // 预告剪影门
@@ -699,15 +731,23 @@ export class Game {
     if (isCorrect) {
       this.combo++;
       this.maxCombo = Math.max(this.maxCombo, this.combo);
-      gained = this.active.double > 0 ? CONFIG.scoreCorrect * 2 : CONFIG.scoreCorrect;
+      const comboBonus = this.combo >= 10 ? 2 : this.combo >= 5 ? 1 : 0;
+      const baseGain = CONFIG.scoreCorrect + comboBonus;
+      gained = this.active.double > 0 ? baseGain * 2 : baseGain;
       this.score += gained;
+      const coinGain = (gate.star ? 6 : 3) + comboBonus;
+      this.coinsEarned += coinGain;
       this.correct++;
       this.answered++;
       if (decisive) this.decisive++;
 
       this.audio.sfx.correct(this.combo);
-      this.fx.flash = 0.15;
-      this.fx.flashColor = [0.72, 1.0, 0.82];
+      this.fx.flash = this.combo >= 10 ? 0.20 : 0.14;
+      this.fx.flashColor = gate.star ? [1.0, 0.90, 0.55] : [0.72, 1.0, 0.82];
+      this.world.triggerGateBurst?.(
+        gate.star ? 0xffd166 : (this.combo >= 10 ? 0x6ef5ff : 0x7ef5b4),
+        gate.star || this.combo >= 5,
+      );
 
       // 鹈鹕欢呼：连击越高越兴奋
       const cheerLevel = this.combo >= 8 ? 1.5 : this.combo >= 5 ? 1.3
@@ -877,6 +917,9 @@ export class Game {
     return {
       score: this.score,
       combo: this.combo,
+      fever: this.combo >= 10,
+      heat: this.combo >= 5,
+      coinsEarned: this.coinsEarned,
       remaining: this.remaining,
       timeText: fmtTime(this.remaining),
       gear: this.gear,

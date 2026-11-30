@@ -25,9 +25,11 @@ export class World {
     this.height = height;
     this.quality = quality;
 
-    this.themeId = opts.weather || DEFAULT_WEATHER;
+    this.themeId = opts.weather || opts.theme || DEFAULT_WEATHER;
     this.vehicleKind = opts.vehicle || 'bike';
     this.paletteId = opts.palette || null;
+    this.trailStyle = opts.trail || 'wind';
+    this.garageView = false;
     this.theme = WEATHERS[this.themeId] || WEATHERS[DEFAULT_WEATHER];
 
     this.scene = new THREE.Scene();
@@ -40,12 +42,13 @@ export class World {
     this.camera.lookAt(CONFIG.laneX[1], CONFIG.cam.lookY, -CONFIG.cam.lookAhead);
 
     this.renderer = createRenderer(canvas, width, height, quality);
-    const { composer, gradePass, bloomPass, gtaoPass } = createComposer(
+    const { composer, gradePass, bloomPass, smaaPass, gtaoPass } = createComposer(
       this.renderer, this.scene, this.camera, width, height, quality,
     );
     this.composer = composer;
     this.gradePass = gradePass;
     this.bloomPass = bloomPass;
+    this.smaaPass = smaaPass;
     this.gtaoPass = gtaoPass;
 
     this.lights = createLights(this.scene, this.theme);
@@ -68,6 +71,10 @@ export class World {
     this.scene.add(this.particles.points);
     this.streaks = this._makeSpeedStreaks();
     this.scene.add(this.streaks.object);
+    this.shockwave = this._makeShockwave();
+    this.scene.add(this.shockwave.object);
+    this.trail = this._makeTrail();
+    this.scene.add(this.trail.points);
 
     this.rain = createRain();
     this.snow = createSnow();
@@ -119,10 +126,12 @@ export class World {
     this.bike.group.position.set(CONFIG.laneX[1], 0, CONFIG.bikeZ);
     this.scene.add(this.bike.group);
 
-    // 5. 车灯 + 氮气
+    // 5. 车灯 + 氮气 + 3D 护盾罩
     this.headlight.attach(this.bike.group);
     this.nitro = this._makeNitro();
     this.bike.group.add(this.nitro.object);
+    this.shieldDome = this._makeShieldDome();
+    this.bike.group.add(this.shieldDome.object);
 
     // 6. 天气
     await this._applyWeather(this.theme);
@@ -303,6 +312,213 @@ export class World {
     };
   }
 
+  /* ── 3D 能量护盾罩（道具护盾激活时环绕骑手） ────────── */
+  _makeShieldDome() {
+    const g = new THREE.Group();
+    const domeGeo = new THREE.SphereGeometry(1.18, 24, 18);
+    const domeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uAlpha: { value: 0 },
+      },
+      vertexShader: /* glsl */`
+        varying vec3 vNorm;
+        varying vec3 vView;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vNorm = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform float uTime;
+        uniform float uAlpha;
+        varying vec3 vNorm;
+        varying vec3 vView;
+        void main() {
+          float fres = pow(1.0 - abs(dot(vNorm, vView)), 2.2);
+          float pulse = 0.78 + 0.22 * sin(uTime * 4.5);
+          vec3 col = mix(vec3(0.32, 0.80, 1.0), vec3(0.85, 0.97, 1.0), fres);
+          gl_FragColor = vec4(col, (0.10 + fres * 0.68) * pulse * uAlpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const dome = new THREE.Mesh(domeGeo, domeMat);
+    dome.position.set(0, 0.92, 0.05);
+    g.add(dome);
+
+    const ringGeo = new THREE.TorusGeometry(1.16, 0.025, 10, 48);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x7ee6ff, transparent: true, opacity: 0,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(0, 0.88, 0.05);
+    ring.rotation.x = Math.PI / 2.2;
+    g.add(ring);
+
+    g.visible = false;
+    let cur = 0;
+    return {
+      object: g,
+      update(dt, time, active) {
+        cur = damp(cur, active ? 1 : 0, 8, dt);
+        g.visible = cur > 0.02;
+        if (!g.visible) return;
+        domeMat.uniforms.uTime.value = time;
+        domeMat.uniforms.uAlpha.value = cur;
+        ringMat.opacity = cur * 0.65;
+        ring.rotation.z = time * 2.1;
+        ring.rotation.x = Math.PI / 2.2 + Math.sin(time * 2.4) * 0.22;
+      },
+    };
+  }
+
+  /* ── 过门冲击光环（答对穿过门架时的空间爆发感） ─────── */
+  _makeShockwave() {
+    const geo = new THREE.RingGeometry(0.85, 1.15, 40);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x7ef5b4, transparent: true, opacity: 0,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.visible = false;
+    let t = 1, dur = 0.48, maxScale = 3.4;
+
+    return {
+      object: mesh,
+      trigger(x, colorHex = 0x7ef5b4, big = false) {
+        mesh.position.set(x, 1.35, CONFIG.bikeZ - 0.5);
+        mat.color.setHex(colorHex);
+        t = 0;
+        dur = big ? 0.58 : 0.42;
+        maxScale = big ? 4.8 : 3.2;
+        mesh.visible = true;
+      },
+      update(dt) {
+        if (t >= 1) { mesh.visible = false; return; }
+        t = Math.min(1, t + dt / dur);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const s = 0.4 + ease * maxScale;
+        mesh.scale.set(s, s, 1);
+        mat.opacity = (1 - t) * 0.72;
+      },
+    };
+  }
+
+  /* ── 骑行尾迹与连击狂热光尘（车库可切换样式） ───────── */
+  _makeTrail() {
+    const COUNT = 180;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(COUNT * 3);
+    const col = new Float32Array(COUNT * 3);
+    const life = new Float32Array(COUNT);
+    const vel = new Float32Array(COUNT * 3);
+    for (let i = 0; i < COUNT; i++) { pos[i * 3 + 1] = -999; life[i] = 0; }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 64;
+    const g = cv.getContext('2d');
+    const rg = g.createRadialGradient(32, 32, 0, 32, 32, 30);
+    rg.addColorStop(0, 'rgba(255,255,255,1)');
+    rg.addColorStop(0.4, 'rgba(255,255,255,0.75)');
+    rg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+
+    const mat = new THREE.PointsMaterial({
+      size: 0.28, map: tex, vertexColors: true,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+
+    let cursor = 0;
+    let accum = 0;
+    const tmpColor = new THREE.Color();
+
+    const spawn = (x, y, z, vx, vy, vz, rgb, ttl) => {
+      const i = cursor++ % COUNT;
+      pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+      vel[i * 3] = vx; vel[i * 3 + 1] = vy; vel[i * 3 + 2] = vz;
+      col[i * 3] = rgb[0]; col[i * 3 + 1] = rgb[1]; col[i * 3 + 2] = rgb[2];
+      life[i] = ttl;
+    };
+
+    return {
+      points,
+      burstDrift(x, dir = 1) {
+        for (let k = 0; k < 14; k++) {
+          spawn(
+            x + (Math.random() - 0.5) * 0.25,
+            0.12 + Math.random() * 0.22,
+            CONFIG.bikeZ + 0.55 + Math.random() * 0.3,
+            -dir * (1.8 + Math.random() * 3.0),
+            0.8 + Math.random() * 1.8,
+            3.5 + Math.random() * 3.5,
+            [1.0, 0.88, 0.55],
+            0.35 + Math.random() * 0.25,
+          );
+        }
+        geo.attributes.position.needsUpdate = true;
+        geo.attributes.color.needsUpdate = true;
+      },
+      update(dt, x, speed, combo, style, time) {
+        const isFever = combo >= 10;
+        const isHeat = combo >= 5;
+        const rate = isFever ? 68 : isHeat ? 40 : (style === 'wind' ? 14 : 28);
+        accum += dt * rate * Math.min(1.4, speed / 12);
+        while (accum >= 1) {
+          accum -= 1;
+          let rgb;
+          if (style === 'rainbow' || isFever) {
+            tmpColor.setHSL((time * 0.65 + Math.random() * 0.18) % 1, 0.92, 0.65);
+            rgb = [tmpColor.r, tmpColor.g, tmpColor.b];
+          } else if (style === 'star' || isHeat) {
+            rgb = [1.0, 0.82 + Math.random() * 0.15, 0.32];
+          } else {
+            rgb = [0.76, 0.93, 1.0];
+          }
+          const spread = isFever ? 0.55 : 0.30;
+          spawn(
+            x + (Math.random() - 0.5) * spread,
+            0.14 + Math.random() * (isFever ? 0.85 : 0.32),
+            CONFIG.bikeZ + 0.72,
+            (Math.random() - 0.5) * 0.8,
+            0.35 + Math.random() * 0.85,
+            speed * 0.45 + Math.random() * 2.0,
+            rgb,
+            0.42 + Math.random() * 0.32,
+          );
+        }
+
+        let any = false;
+        for (let i = 0; i < COUNT; i++) {
+          if (life[i] <= 0) continue;
+          any = true;
+          life[i] -= dt;
+          if (life[i] <= 0) { pos[i * 3 + 1] = -999; continue; }
+          pos[i * 3] += vel[i * 3] * dt;
+          pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
+          pos[i * 3 + 2] += vel[i * 3 + 2] * dt;
+        }
+        geo.attributes.position.needsUpdate = true;
+        geo.attributes.color.needsUpdate = true;
+        points.visible = any;
+      },
+    };
+  }
+
   /* ── 门架池 ────────────────────────────────────────── */
   createGate() {
     let g = this.gatePool.pop();
@@ -333,10 +549,15 @@ export class World {
      ══════════════════════════════════════════════════════ */
   update(dt, game, time) {
     const hud = game.hud;
+    const isMenu = game.state === 'menu';
+    const isPaused = game.state === 'paused';
+    const rideSpeed = isPaused ? 0 : isMenu ? 9.5 : game.speed;
+    const speedRatio = isPaused ? 0 : isMenu ? 0.25 : hud.speedRatio;
+    const isFever = !isMenu && !isPaused && (hud.combo >= 10 || game.active.boost > 0);
 
     let bx = 0;
     if (this.bike) {
-      const targetBikeX = CONFIG.laneX[game.lane];
+      const targetBikeX = isMenu ? CONFIG.laneX[1] : CONFIG.laneX[game.lane];
       const prevBx = this.bike.group.position.x;
       bx = damp(prevBx, targetBikeX, 13, dt);
       this.bike.group.position.x = bx;
@@ -345,96 +566,115 @@ export class World {
       const steer = clamp(lateralVel * 0.15, -1, 1);
       this.steer = damp(this.steer, steer, 10, dt);
 
-      this.bike.update(dt, hud.speedRatio, this.steer * 0.15, time, game.speed);
+      this.bike.update(dt, speedRatio, this.steer * 0.15, time, rideSpeed);
     }
 
     const carLane = this._xToLaneFloat(bx);
-    this.env?.update(dt, game.speed, carLane, time);
-    this.scenery?.update(dt, game.speed, time);
+    this.env?.update(dt, rideSpeed, carLane, time, isFever);
+    this.scenery?.update(dt, rideSpeed, time);
 
     if (this.__freeze) return;
     const C = CONFIG.cam;
 
-    // 横向跟随：damp 的滞后提供换道的「甩感」，但不能无限滞后。
-    // 跨三车道（0→3）时车会横移 10.8m，纯 damp 会把骑手甩出画面边缘
-    // （实测右缘到 128%）。所以滞后量设一个上限：最多落后 C.maxLagX 米，
-    // 超出就硬跟——观感上仍是「车先走、镜头追」，但车永远在画面里。
-    const camXTarget = bx * C.followX + C.sideOffset;
-    const laggedX = damp(this.camera.position.x, camXTarget, C.lagLambda, dt);
-    const lagMax = C.maxLagX ?? 1.4;
-    const lagX = laggedX - camXTarget;
-    this.camera.position.x = camXTarget + clamp(lagX, -lagMax, lagMax);
+    if (isMenu) {
+      // 首页/车库电影级实时巡游镜头：柔和环绕展示鹈鹕骑手与风景公路
+      const orbit = this.garageView
+        ? Math.sin(time * 0.55) * 0.75 + 0.55
+        : Math.sin(time * 0.34) * 0.42 + 0.22;
+      const radius = this.garageView ? 3.15 : 4.25;
+      const targetCamX = bx + Math.sin(orbit) * radius * 0.85;
+      const targetCamY = this.garageView ? 1.48 : 1.82 + Math.sin(time * 0.6) * 0.08;
+      const targetCamZ = CONFIG.bikeZ + Math.cos(orbit) * radius;
+      this.camera.position.x = damp(this.camera.position.x, targetCamX, 3.6, dt);
+      this.camera.position.y = damp(this.camera.position.y, targetCamY, 3.6, dt);
+      this.camera.position.z = damp(this.camera.position.z, targetCamZ, 3.6, dt);
+      this.camera.fov = damp(this.camera.fov, this.garageView ? 42 : 46, 4.0, dt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(bx + (this.garageView ? 0.35 : 0.15), 1.02, CONFIG.bikeZ - (this.garageView ? 0.1 : 1.6));
+      this.camRoll = damp(this.camRoll, 0, 6, dt);
+      this.camera.rotation.z = this.camRoll;
+    } else {
+      // 横向跟随：damp 的滞后提供换道的「甩感」，并设最大滞后保证车一直在画面内
+      const camXTarget = bx * C.followX + C.sideOffset;
+      const laggedX = damp(this.camera.position.x, camXTarget, C.lagLambda, dt);
+      const lagMax = C.maxLagX ?? 1.4;
+      const lagX = laggedX - camXTarget;
+      this.camera.position.x = camXTarget + clamp(lagX, -lagMax, lagMax);
 
-    if (game.lane !== this.camLane) {
-      const dir = Math.sign(game.lane - this.camLane) || 1;
-      this.camKick = (this.camKick || 0) + dir * 0.52;
-      this.camLane = game.lane;
-      this.fovKickT = 1;
+      if (game.lane !== this.camLane) {
+        const dir = Math.sign(game.lane - this.camLane) || 1;
+        this.camKick = (this.camKick || 0) + dir * 0.52;
+        this.camLane = game.lane;
+        this.fovKickT = 1;
+        this.trail?.burstDrift(bx, dir);
+      }
+      this.camKick = damp(this.camKick || 0, 0, 6, dt);
+
+      const bob = Math.sin(time * C.bobFreq) * C.bobAmp * speedRatio;
+      const shakeAmt = game.fx.shake * 0.24;
+
+      this.camera.position.x += Math.sin(time * 41) * shakeAmt * 0.5;
+      this.camera.position.y = damp(
+        this.camera.position.y, CONFIG.camFollowY + bob, 6, dt,
+      ) + Math.sin(time * 37 + 1.7) * shakeAmt * 0.6;
+      this.camera.position.z = damp(
+        this.camera.position.z, CONFIG.camFollowZ + speedRatio * 0.9, 5, dt,
+      );
+
+      this.fovKickT = Math.max(0, (this.fovKickT || 0) - dt * 3.4);
+      const feverFov = hud.combo >= 10 ? 3.5 : hud.combo >= 5 ? 1.5 : 0;
+      const fovTarget = C.fovBase
+        + speedRatio * C.fovSpeed
+        + (game.active.boost > 0 ? C.fovBoost : 0)
+        + feverFov
+        + Math.sin(this.fovKickT * Math.PI) * C.fovKick;
+      this.camera.fov = damp(this.camera.fov, fovTarget, 4.5, dt);
+      this.camera.updateProjectionMatrix();
+
+      const lookX = this.camera.position.x + this.camKick * 0.35 - C.lookBack;
+      this.camera.lookAt(lookX, C.lookY + speedRatio * 0.34, -C.lookAhead);
+
+      const targetRoll = -this.steer * C.rollAmount - this.camKick * 0.05;
+      this.camRoll = damp(this.camRoll, targetRoll, 8, dt);
+      this.camera.rotation.z = this.camRoll;
+
+      const accel = (hud.speed - (this.lastSpeed ?? hud.speed)) / Math.max(dt, 1e-4);
+      this.lastSpeed = hud.speed;
+      this.pitchVel = damp(this.pitchVel || 0,
+        clamp(accel * C.pitchAmount * 0.05, -0.05, 0.05), 8, dt);
+      this.camera.rotateX(this.pitchVel);
     }
-    this.camKick = damp(this.camKick || 0, 0, 6, dt);
-
-    const bob = Math.sin(time * C.bobFreq) * C.bobAmp * hud.speedRatio;
-    const shakeAmt = game.fx.shake * 0.24;
-
-    this.camera.position.x += Math.sin(time * 41) * shakeAmt * 0.5;
-    this.camera.position.y = damp(
-      this.camera.position.y, CONFIG.camFollowY + bob, 6, dt,
-    ) + Math.sin(time * 37 + 1.7) * shakeAmt * 0.6;
-    this.camera.position.z = damp(
-      this.camera.position.z, CONFIG.camFollowZ + hud.speedRatio * 0.9, 5, dt,
-    );
-
-    this.fovKickT = Math.max(0, (this.fovKickT || 0) - dt * 3.4);
-    const fovTarget = C.fovBase
-      + hud.speedRatio * C.fovSpeed
-      + (game.active.boost > 0 ? C.fovBoost : 0)
-      + Math.sin(this.fovKickT * Math.PI) * C.fovKick;
-    this.camera.fov = damp(this.camera.fov, fovTarget, 4.5, dt);
-    this.camera.updateProjectionMatrix();
-
-    // 注视点横向锁死在相机自己的 x 上：相机永远正对 -Z。
-    // 若注视点取 bx*0.34 而机位取 bx*0.72，两者差出几百毫米的横向偏移
-    // 就变成了偏航角，画面上路面会「歪着跑」，换道时尤其明显。
-    // camKick 仍保留一点横向摆头，那是换道瞬间的「甩」，幅度很小且会衰减。
-    const lookX = this.camera.position.x + this.camKick * 0.35 - C.lookBack;
-    this.camera.lookAt(lookX, C.lookY + hud.speedRatio * 0.34, -C.lookAhead);
-
-    const targetRoll = -this.steer * C.rollAmount - this.camKick * 0.05;
-    this.camRoll = damp(this.camRoll, targetRoll, 8, dt);
-    this.camera.rotation.z = this.camRoll;
-
-    const accel = (hud.speed - (this.lastSpeed ?? hud.speed)) / Math.max(dt, 1e-4);
-    this.lastSpeed = hud.speed;
-    this.pitchVel = damp(this.pitchVel || 0,
-      clamp(accel * C.pitchAmount * 0.05, -0.05, 0.05), 8, dt);
-    this.camera.rotateX(this.pitchVel);
 
     this._syncShadow();
 
     this.particles.update(dt);
-    const sInt = Math.max(0, (hud.speedRatio - 0.38) / 0.62) * 0.42;
-    this.streaks.setIntensity(sInt);
-    this.streaks.update(dt, game.speed);
+    this.shockwave?.update(dt);
+    this.trail?.update(dt, bx, rideSpeed, isMenu ? 0 : hud.combo, this.trailStyle, time);
+    this.shieldDome?.update(dt, time, !isMenu && !!game.shield);
 
-    const boostV = game.active.boost > 0 ? 1 : 0;
+    const sInt = isMenu ? 0 : Math.max(0, (speedRatio - 0.38) / 0.62) * 0.42 + (hud.combo >= 10 ? 0.16 : 0);
+    this.streaks.setIntensity(sInt);
+    this.streaks.update(dt, rideSpeed);
+
+    const boostV = !isMenu && (game.active.boost > 0 || hud.combo >= 10) ? (game.active.boost > 0 ? 1 : 0.45) : 0;
     this._nitroV = damp(this._nitroV, boostV, 6, dt);
     this.nitro?.setIntensity(this._nitroV);
     this.nitro?.update(time, this._nitroV);
 
-    this.rain.update(dt, game.speed, time, this.camera);
-    this.snow.update(dt, game.speed, time, this.camera);
-    this.pollen.update(dt, game.speed, time, this.camera);
-    this.fireflies.update(dt, game.speed, time, this.camera);
-    this.butterflies.update(dt, game.speed, time, this.camera);
-    this.clouds?.update(dt, game.speed, time);
+    this.rain.update(dt, rideSpeed, time, this.camera);
+    this.snow.update(dt, rideSpeed, time, this.camera);
+    this.pollen.update(dt, rideSpeed, time, this.camera);
+    this.fireflies.update(dt, rideSpeed, time, this.camera);
+    this.butterflies.update(dt, rideSpeed, time, this.camera);
+    this.clouds?.update(dt, rideSpeed, time);
     this.headlight.object.position.set(0, 0.62, -0.5);
 
     const u = this.gradePass.uniforms;
     u.uTime.value = time;
     u.uFlash.value = game.fx.flash;
     u.uFlashColor.value.setRGB(...game.fx.flashColor);
-    u.uSpeedLines.value = game.fx.speedLines;
-    u.uSpeed.value = clamp(hud.speedRatio, 0, 1.15);
+    u.uSpeedLines.value = isMenu ? 0 : game.fx.speedLines;
+    u.uSpeed.value = clamp(speedRatio, 0, 1.15);
     u.uBoost.value = this._nitroV;
     u.uShake.value = game.fx.shake;
 
@@ -442,7 +682,7 @@ export class World {
       const target = this.theme.id === 'night' ? 0.62
         : this.theme.id === 'rain' ? 0.34
           : this.theme.snow > 0 ? 0.28 : 0.26;
-      this.bloomPass.strength = damp(this.bloomPass.strength, target, 1.4, dt);
+      this.bloomPass.strength = damp(this.bloomPass.strength, target + (isFever ? 0.08 : 0), 1.4, dt);
     }
   }
 
@@ -463,6 +703,30 @@ export class World {
   burstAtBike(color, n = 40) {
     const x = this.bike?.group?.position?.x ?? CONFIG.laneX[1];
     this.particles.burst(x, 1.5, CONFIG.bikeZ - 1.0, color, n);
+  }
+
+  triggerGateBurst(colorHex = 0x7ef5b4, big = false) {
+    const x = this.bike?.group?.position?.x ?? CONFIG.laneX[1];
+    this.shockwave?.trigger(x, colorHex, big);
+  }
+
+  setTrailStyle(style) {
+    this.trailStyle = style || 'wind';
+  }
+
+  setGarageView(on) {
+    this.garageView = !!on;
+  }
+
+  setQuality(q) {
+    this.quality = q;
+    const dprCap = q === 'high' ? 2 : q === 'medium' ? 1.5 : 1;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, dprCap));
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.renderer.shadowMap.enabled = q !== 'low';
+    if (this.bloomPass) this.bloomPass.enabled = q !== 'low';
+    if (this.smaaPass) this.smaaPass.enabled = q === 'high';
+    this.resize(this.width, this.height);
   }
 
   resetView() {
@@ -574,6 +838,7 @@ export class World {
     this.scene.add(this.bike.group);
     this.headlight.attach(this.bike.group);
     if (this.nitro) this.bike.group.add(this.nitro.object);
+    if (this.shieldDome) this.bike.group.add(this.shieldDome.object);
     await this._applyWeather(this.theme);
   }
 
