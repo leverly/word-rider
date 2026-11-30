@@ -213,11 +213,18 @@ async function main() {
     }
   }
 
-  function speakText(text) {
+  let speakSeq = 0;
+  async function speakText(text) {
     if (!text) return;
     sfx.init(); sfx.resume();
-    const url = ttsUrlFor(bank, text);
-    voice.speak(url, text);
+    const seq = ++speakSeq;
+    const parts = String(text).split('。').map(s => s.trim()).filter(Boolean);
+    if (!parts.length) return;
+    for (const part of parts) {
+      if (seq !== speakSeq) return;
+      const url = ttsUrlFor(bank, part);
+      await voice.speak(url, part);
+    }
   }
 
   /* ── 事件 ── */
