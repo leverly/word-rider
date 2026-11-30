@@ -337,8 +337,8 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     root.add(im);
     return im;
   };
-  mkKerbMesh(kerbRed, redPos);
-  mkKerbMesh(kerbWhite, whitePos);
+  const kerbRedIM = mkKerbMesh(kerbRed, redPos);
+  const kerbWhiteIM = mkKerbMesh(kerbWhite, whitePos);
 
   /* ══════════════════════════════════════════════════════
      标线：虚线 + 边线 + 车道序号
@@ -417,39 +417,57 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     laneNums.push(m);
   }
 
-  /* ── 当前车道高亮（柔和的发光条，不是硬色块） ───────── */
+  /* ── 当前车道高亮（动态车道色光带 + 流动引导箭头） ───────── */
   const hlCv = document.createElement('canvas');
-  hlCv.width = 64; hlCv.height = 512;
+  hlCv.width = 128; hlCv.height = 512;
   const hg = hlCv.getContext('2d');
-  // 横向：中间亮、两侧淡出
-  const grad = hg.createLinearGradient(0, 0, 64, 0);
+  // 横向：中间柔亮、两侧渐隐 + 双侧细边线
+  const grad = hg.createLinearGradient(0, 0, 128, 0);
   grad.addColorStop(0, 'rgba(255,255,255,0)');
-  grad.addColorStop(0.5, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(0.10, 'rgba(255,255,255,0.65)');
+  grad.addColorStop(0.16, 'rgba(255,255,255,0.22)');
+  grad.addColorStop(0.5, 'rgba(255,255,255,0.45)');
+  grad.addColorStop(0.84, 'rgba(255,255,255,0.22)');
+  grad.addColorStop(0.90, 'rgba(255,255,255,0.65)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   hg.fillStyle = grad;
-  hg.fillRect(0, 0, 64, 512);
-  // 纵向：靠近相机处最明显，向前淡出（避免远处一条长条）
+  hg.fillRect(0, 0, 128, 512);
+  // 前行箭头纹样（增强锁定车道的方向感）
+  hg.strokeStyle = 'rgba(255,255,255,0.85)';
+  hg.lineWidth = 6;
+  hg.lineCap = 'round';
+  hg.lineJoin = 'round';
+  for (let cy = 64; cy < 512; cy += 128) {
+    hg.beginPath();
+    hg.moveTo(34, cy + 20);
+    hg.lineTo(64, cy - 12);
+    hg.lineTo(94, cy + 20);
+    hg.stroke();
+  }
+  // 纵向：靠近骑手处清晰，向前平滑淡出
   hg.globalCompositeOperation = 'destination-in';
   const vg = hg.createLinearGradient(0, 512, 0, 0);
   vg.addColorStop(0, 'rgba(0,0,0,1)');
-  vg.addColorStop(0.35, 'rgba(0,0,0,0.55)');
+  vg.addColorStop(0.42, 'rgba(0,0,0,0.60)');
   vg.addColorStop(1, 'rgba(0,0,0,0)');
   hg.fillStyle = vg;
-  hg.fillRect(0, 0, 64, 512);
+  hg.fillRect(0, 0, 128, 512);
   const hlTex = new THREE.CanvasTexture(hlCv);
+  hlTex.wrapS = THREE.ClampToEdgeWrapping;
+  hlTex.wrapT = THREE.RepeatWrapping;
   hlTex.colorSpace = THREE.SRGBColorSpace;
-  // 当前车道提示：不用加法混合（会变成霓虹条），
-  // 改成极淡的白色叠加 + 近处渐隐，只做「这里是你的道」的暗示。
   const hlMat = new THREE.MeshBasicMaterial({
-    map: hlTex, transparent: true, opacity: isNight ? 0.20 : 0.09,
+    map: hlTex, transparent: true, opacity: isNight ? 0.34 : 0.22,
     depthWrite: false,
-    color: 0xdfe8f0,
+    color: CONFIG.laneColors[1],
     polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5,
   });
-  const hl = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 120), hlMat);
+  const hl = new THREE.Mesh(new THREE.PlaneGeometry(3.35, 110), hlMat);
   hl.rotation.x = -Math.PI / 2;
-  hl.position.set(laneX[1], 0.014, -46);
+  hl.position.set(laneX[1], 0.015, -44);
   root.add(hl);
+  const _hlColor = new THREE.Color(CONFIG.laneColors[1]);
+  const _hlTarget = new THREE.Color(CONFIG.laneColors[1]);
 
   /* ══════════════════════════════════════════════════════
      湖面（真实平面反射）
@@ -485,21 +503,37 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
      每帧
      ══════════════════════════════════════════════════════ */
   let scroll = 0;
+  let _isNight = isNight;
+  const DASH_STEP = DASH_LEN + DASH_GAP;
+  const KERB_PERIOD = KERB_STEP * 2;
 
-  function update(dt, speed, laneFloat, time = 0) {
+  function update(dt, speed, laneFloat, time = 0, fever = false) {
     scroll += speed * dt;
+
+    // 真实路面流速：沥青补丁纹理 + 车道虚线 + 红白路缘石全部按周期向 +Z 滚动
+    if (roadMat.map) roadMat.map.offset.y = -(scroll / 7.0) % 1;
+    dashIM.position.z = scroll % DASH_STEP;
+    const kerbZ = scroll % KERB_PERIOD;
+    kerbRedIM.position.z = kerbZ;
+    kerbWhiteIM.position.z = kerbZ;
 
     // 车道号：每 30 米一轮，跟着路面流
     for (let i = 0; i < 4; i++) {
       laneNums[i].position.z = 8 - (scroll % 30);
     }
 
-    // 当前车道高亮平滑跟随
+    // 当前车道高亮平滑跟随 + 车道色渐变 + 狂热态金光
     const { laneX: lx } = CONFIG;
     const f = Math.max(0, Math.min(3, laneFloat));
     const i0 = Math.floor(f);
     const tt = f - i0;
     hl.position.x = lx[i0] * (1 - tt) + lx[Math.min(3, i0 + 1)] * tt;
+    const laneIdx = Math.round(f);
+    _hlTarget.setHex(fever ? 0xffd166 : (CONFIG.laneColors[laneIdx] || 0x3fb6d6));
+    _hlColor.lerp(_hlTarget, Math.min(1, dt * 10));
+    hlMat.color.copy(_hlColor);
+    const baseOp = _isNight ? 0.34 : 0.22;
+    hlMat.opacity = fever ? (baseOp + 0.14 + Math.sin(time * 9) * 0.04) : baseOp;
 
     // 卡通水面：颜色极缓慢地明暗呼吸，暗示水在动
     if (lake) {
@@ -513,17 +547,16 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   function applyWeather(next) {
     const snow = next.snow > 0;
     const night = next.id === 'night';
+    _isNight = night;
     const wet2 = next.roadWet;
 
     // 卡通化后只需换颜色：湿路面更深、雪地更亮
-    // 雪天路面要明显变浅：雪覆盖的沥青是灰白，不是深灰。
-    // 之前用 0x8a8e9a 仍然偏暗，和雪地的白形成生硬的反差。
     roadMat.color.setHex(
       night ? 0x343742
         : snow ? 0xa8b0bc
           : wet2 > 0.4 ? 0x5c606a : 0x74787f,
     );
-    hlMat.opacity = night ? 0.20 : 0.09;
+    hlMat.opacity = night ? 0.34 : 0.22;
 
     // 雪天换一套「纯雪」材质：草地贴图 + 顶点色都是草专属的外观，
     // 留着会让雪地上透出绿色的草纹。
