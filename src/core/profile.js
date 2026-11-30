@@ -199,6 +199,13 @@ export class Profile {
 
   buyAndEquip(cat, id, price, equipKey, equipVal) {
     this._syncLatest();
+    if (cat === 'palettes' && id.includes(':')) {
+      const [veh] = id.split(':');
+      if (veh && veh !== this.data.equipped.vehicle) {
+        if (!this.isOwned('vehicles', veh)) return { ok: false, reason: 'vehicle' };
+        this.data.equipped.vehicle = veh;
+      }
+    }
     if (!this.isOwned(cat, id)) {
       if (this.data.coins < price) return { ok: false, reason: 'coins' };
       this.data.coins -= price;
