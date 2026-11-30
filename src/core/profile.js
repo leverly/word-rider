@@ -98,14 +98,19 @@ function defaultState() {
 
 export class Profile {
   constructor() {
+    this._isFresh = false;
     this.data = this._load();
     this._refreshDaily();
+    if (this._isFresh) this.save();
   }
 
   _load() {
     try {
       const raw = localStorage.getItem(PROFILE_KEY);
-      if (!raw) return defaultState();
+      if (!raw) {
+        this._isFresh = true;
+        return defaultState();
+      }
       const parsed = JSON.parse(raw);
       const base = defaultState();
       return {
