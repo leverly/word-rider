@@ -504,9 +504,10 @@ export class World {
       if (w.stars > 0) this.stars.material.opacity = w.stars;
     }
     // 白天不开灯。夜间/雨雪才需要，且强度按天气分档
-    this.headlight?.setIntensity(
-      w.id === 'night' ? 1.0 : w.rain > 0 ? 0.7 : w.snow > 0 ? 0.55 : 0,
-    );
+    const lampV = w.id === 'night' ? 1.0 : w.rain > 0 ? 0.7 : w.snow > 0 ? 0.55 : 0;
+    this.headlight?.setIntensity(lampV);
+    // 车灯透镜的自发光也要跟着开关走（模型自带 emissive，白天会是一颗白点）
+    this.bike?.setLamp?.(lampV > 0, lampV);
 
     this.env?.applyWeather(w);
     this.scenery?.applyWeather(w);

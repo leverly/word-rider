@@ -104,6 +104,17 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
   }
   group.add(rider);
 
+  // 车灯透镜材质：模型里带 emissiveStrength 1.4，白天必须关掉，
+  // 否则车前一直挂着一颗白点。
+  const lampMats = [];
+  vehicle.traverse(o => {
+    if (!o.isMesh) return;
+    const ms = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of ms) {
+      if (m && /LampLens/i.test(m.name || '')) lampMats.push(m);
+    }
+  });
+
   const rnodes = {
     body: findNode(rider, 'body'),
     beak: findNode(rider, 'beak'),
@@ -205,8 +216,11 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
 
     /* ── 整车姿态：换道压弯 + 高速轻微下沉 ─────────── */
     state.leanSmooth += (lean - state.leanSmooth) * Math.min(1, dt * 9);
+    // 只压弯（绕车身纵轴），不做偏航。
+    // 绕 Y 轴转会让整车横过来，看起来像漂移甩尾而不是骑自行车。
     group.rotation.z = state.leanSmooth;
-    group.rotation.y = state.leanSmooth * 0.55;
+    // 极轻微的车头跟随（真实转向是把手的微调，不是整车偏航）
+    group.rotation.y = state.leanSmooth * 0.12;
 
     /* ══ 骑手 ══════════════════════════════════════════ */
     const b = rest.body;
@@ -333,6 +347,15 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
     }
   }
 
+  /** 车灯开关：白天关自发光，夜间点亮 */
+  function setLamp(on, strength = 1) {
+    for (const m of lampMats) {
+      m.emissiveIntensity = on ? 1.4 * strength : 0;
+      m.needsUpdate = true;
+    }
+  }
+  setLamp(false);
+
   function dispose() {
     group.traverse(o => {
       if (o.geometry) o.geometry.dispose();
@@ -344,6 +367,7 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
     update,
     setMood,
     applyPalette,
+    setLamp,
     dispose,
     kind,
     paletteId: pal.id,
