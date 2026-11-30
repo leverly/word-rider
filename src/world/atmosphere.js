@@ -6,6 +6,7 @@
 // - 星空用 shader 点：有大小差、有闪烁、有银河带
 // - 车灯是真 SpotLight，能照亮路面与地面雾
 import * as THREE from 'three';
+import { toonMaterial } from './toon.js';
 
 /* ══════════════════════════════════════════════════════════
    雨：InstancedMesh 的细长面片（真正的 3D 雨丝）
@@ -320,24 +321,27 @@ const SKY_PRESETS = {
    用真实球体堆出积云形状，交给阶梯光照去打光，
    底部单独一层冷色，形成「云底阴影」。
    ══════════════════════════════════════════════════════════ */
-export function createToonClouds(count = 22) {
+export function createToonClouds(count = 34) {
   const group = new THREE.Group();
 
-  // 云体：卡通材质，受太阳光。rim 关掉（大面积球体会整片发白）
-  const bodyMat = new THREE.MeshToonMaterial({
-    color: 0xffffff,
-    gradientMap: null,
+  // 云体：用项目统一的 toon 材质（阶梯 + 暖光冷影）。
+  // 冷影色要特别蓝：动画云的暗面是「蓝紫」而不是灰，
+  // 这是它看起来「在天空里」而不是「贴上去的纸片」的关键。
+  const bodyMat = toonMaterial(0xffffff, {
     fog: false,
-    emissive: 0x8fa8c8,
-    emissiveIntensity: 0.10,
+    rim: 0,
+    shadowTint: new THREE.Color(0.52, 0.62, 0.92),
   });
-  // 云底：单独的冷色层，压在最下面
-  const baseMat = new THREE.MeshToonMaterial({
-    color: 0xdfe8f4,
+  bodyMat.emissive = new THREE.Color(0x93a8c8);
+  bodyMat.emissiveIntensity = 0.06;
+  // 云底：更冷的蓝，压在最下面
+  const baseMat = toonMaterial(0xc8d8ec, {
     fog: false,
-    emissive: 0x7f94b4,
-    emissiveIntensity: 0.14,
+    rim: 0,
+    shadowTint: new THREE.Color(0.40, 0.50, 0.82),
   });
+  baseMat.emissive = new THREE.Color(0x7f94b4);
+  baseMat.emissiveIntensity = 0.10;
 
   const clouds = [];
 
@@ -393,12 +397,14 @@ export function createToonClouds(count = 22) {
 
   for (let i = 0; i < count; i++) {
     const cg = makeCloud();
-    const s = 0.55 + Math.random() * 0.75;
+    // 云要「远」才像云：贴近相机的大团云会变成贴纸。
+    // 缩小 + 推远，靠数量铺满天空。
+    const s = 0.30 + Math.random() * 0.42;
     cg.scale.setScalar(s);
     cg.position.set(
-      -1000 + Math.random() * 2000,
-      150 + Math.random() * 170,
-      -900 - Math.random() * 500,
+      -1600 + Math.random() * 3200,
+      190 + Math.random() * 210,
+      -1100 - Math.random() * 700,
     );
     cg.rotation.y = Math.random() * Math.PI * 2;
     cg.userData = { speed: 0.5 + Math.random() * 1.0 };
@@ -423,7 +429,7 @@ export function createToonClouds(count = 22) {
     update(dt, speed, time) {
       for (const c of clouds) {
         c.position.x += c.userData.speed * dt;
-        if (c.position.x > 1050) c.position.x = -1050;
+        if (c.position.x > 1650) c.position.x = -1650;
       }
     },
   };
