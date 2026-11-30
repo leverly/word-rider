@@ -67,11 +67,11 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     normalMap: isSnow ? snowN : grassN,
     roughnessMap: isSnow ? null : grassR,
     normalScale: new THREE.Vector2(isSnow ? 0.28 : 0.75, isSnow ? 0.28 : 0.75),
-    roughness: isSnow ? 0.78 : 0.92,
+    roughness: isSnow ? 0.78 : 0.86,
     metalness: 0.0,
     // 雪地是高反照率白色；草地按天气调暗
-    color: isSnow ? 0xffffff : (isNight ? 0x3a4a44 : 0xc2c49a),
-    envMapIntensity: isSnow ? 0.9 : 0.6,
+    color: isSnow ? 0xffffff : (isNight ? 0x5e7a6a : 0xa8e87e),
+    envMapIntensity: isSnow ? 1.0 : 0.95,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(0, -0.02, Z_FAR * 0.5);
@@ -88,9 +88,10 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
         + Math.sin(x * 0.008 + 1.7) * 0.6;
       const t = THREE.MathUtils.clamp((n + 1.6) / 3.2, 0, 1);
       // 轻微的黄绿/深绿变化，平均值不超过 1
-      colors[i * 3] = 0.88 + t * 0.16;
-      colors[i * 3 + 1] = 0.94 + t * 0.10;
-      colors[i * 3 + 2] = 0.82 + t * 0.14;
+      // 治愈系草地：黄绿 ↔ 青绿的轻微变化，整体偏亮
+      colors[i * 3] = 0.94 + t * 0.12;
+      colors[i * 3 + 1] = 1.00 + t * 0.02;
+      colors[i * 3 + 2] = 0.82 + t * 0.16;
     }
     groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     groundMat.vertexColors = true;
@@ -112,10 +113,10 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     roughnessMap: asphaltR,
     normalScale: new THREE.Vector2(0.55 - wet * 0.18, 0.55 - wet * 0.18),
     // 基础已带一点湿光：NFS 的路面从不是纯哑光
-    roughness: 0.62 - wet * 0.34,
-    metalness: 0.10 + wet * 0.22,
-    color: new THREE.Color().setRGB(0.66, 0.665, 0.68),
-    envMapIntensity: 1.1 + wet * 1.5,
+    roughness: 0.78 - wet * 0.42,
+    metalness: 0.04 + wet * 0.20,
+    color: new THREE.Color().setRGB(0.72, 0.71, 0.70),
+    envMapIntensity: 0.7 + wet * 1.3,
   });
 
   const road = new THREE.Mesh(roadGeo, roadMat);
@@ -365,9 +366,9 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
 
   function applyWeather(next) {
     const wet2 = next.roadWet;
-    roadMat.roughness = 0.62 - wet2 * 0.34;
-    roadMat.metalness = 0.10 + wet2 * 0.22;
-    roadMat.envMapIntensity = 1.1 + wet2 * 1.5;
+    roadMat.roughness = 0.78 - wet2 * 0.42;
+    roadMat.metalness = 0.04 + wet2 * 0.20;
+    roadMat.envMapIntensity = 0.7 + wet2 * 1.3;
     roadMat.normalScale.setScalar(0.55 - wet2 * 0.18);
 
     hlMat.opacity = next.id === 'night' ? 0.20 : 0.09;
@@ -379,9 +380,9 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     groundMat.normalMap = snow ? snowN : grassN;
     groundMat.roughnessMap = snow ? null : grassR;
     groundMat.normalScale.setScalar(snow ? 0.28 : 0.75);
-    groundMat.roughness = snow ? 0.78 : 0.92;
-    groundMat.color.setHex(snow ? 0xffffff : (night ? 0x3a4a44 : 0x9aa892));
-    groundMat.envMapIntensity = snow ? 0.9 : 0.6;
+    groundMat.roughness = snow ? 0.78 : 0.86;
+    groundMat.color.setHex(snow ? 0xffffff : (night ? 0x5e7a6a : 0xa8e87e));
+    groundMat.envMapIntensity = snow ? 1.0 : 0.95;
     groundMat.vertexColors = !snow;
     groundMat.needsUpdate = true;
 

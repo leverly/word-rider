@@ -21,15 +21,16 @@ function boardTexture(label, colorHex, opts) {
 
     // 底色：深色玻璃 + 车道色只在边缘发光（不是整块纯色）
     // 满色板在广角镜头里会变成四块鲜艳色卡，像儿童玩具。
+    // 治愈系牌面：奶油白卡片 + 马卡龙色（柔和、明亮、友好）
     const base = g.createLinearGradient(0, 4, 0, ch - 4);
     if (state === 'correct') {
-      base.addColorStop(0, '#0c3a22'); base.addColorStop(1, '#061f13');
+      base.addColorStop(0, '#d4f5dc'); base.addColorStop(1, '#b8ebc6');
     } else if (state === 'wrong') {
-      base.addColorStop(0, '#3a1012'); base.addColorStop(1, '#21090b');
+      base.addColorStop(0, '#ffe0dc'); base.addColorStop(1, '#ffcac4');
     } else if (state === 'disabled') {
-      base.addColorStop(0, '#242a34'); base.addColorStop(1, '#171b22');
+      base.addColorStop(0, '#e2e2e2'); base.addColorStop(1, '#d2d2d2');
     } else {
-      base.addColorStop(0, '#141c28'); base.addColorStop(1, '#0a1018');
+      base.addColorStop(0, '#fffdf6'); base.addColorStop(1, '#f6f0e2');
     }
     g.fillStyle = base;
     rrPath(g, 4, 4, cw - 8, ch - 8, r);
@@ -39,19 +40,20 @@ function boardTexture(label, colorHex, opts) {
     g.save();
     rrPath(g, 4, 4, cw - 8, ch - 8, r);
     g.clip();
-    const accent = state === 'correct' ? '#22c55e'
-      : state === 'wrong' ? '#ef4444'
-        : state === 'disabled' ? '#5b6779' : hex;
-    const glow = g.createLinearGradient(0, ch - 76, 0, ch - 8);
+    const accent = state === 'correct' ? '#5fd08a'
+      : state === 'wrong' ? '#ff8f86'
+        : state === 'disabled' ? '#b8b8b8' : hex;
+    // 左侧整条色带 + 底部渐隐（马卡龙色，饱和但柔和）
+    g.globalAlpha = 0.90;
+    g.fillStyle = accent;
+    g.fillRect(4, 4, 12, ch - 8);
+    g.globalAlpha = 0.42;
+    const glow = g.createLinearGradient(0, ch - 70, 0, ch - 8);
     glow.addColorStop(0, 'rgba(0,0,0,0)');
     glow.addColorStop(1, accent);
-    g.globalAlpha = 0.62;
     g.fillStyle = glow;
-    g.fillRect(4, ch - 80, cw - 8, 76);
+    g.fillRect(4, ch - 74, cw - 8, 70);
     g.globalAlpha = 1;
-    // 左侧竖向色条（车道身份）
-    g.fillStyle = accent;
-    g.fillRect(4, 4, 7, ch - 8);
     g.restore();
 
     // 纵向渐变：上亮下暗（塑料牌面感）
@@ -67,26 +69,27 @@ function boardTexture(label, colorHex, opts) {
     g.restore();
 
     // 外描边：选中时亮白，平时用车道色勾边
-    g.strokeStyle = state === 'selected' ? '#ffffff'
-      : star ? '#ffe08a' : 'rgba(120,180,255,0.30)';
-    g.lineWidth = state === 'selected' ? 9 : star ? 6 : 3;
+    g.strokeStyle = state === 'selected' ? accent
+      : star ? '#ffd166' : 'rgba(120,100,80,0.22)';
+    g.lineWidth = state === 'selected' ? 8 : star ? 5 : 3;
     rrPath(g, 4, 4, cw - 8, ch - 8, r);
     g.stroke();
 
     // 序号徽标：放在左上角，与主文字区分开
     const bx = 34, by = 30, br = 25;
-    g.fillStyle = state === 'selected' ? '#0d1626' : 'rgba(8,14,24,0.42)';
+    g.fillStyle = state === 'selected' ? accent : 'rgba(90,80,66,0.20)';
     g.beginPath(); g.arc(bx, by, br, 0, Math.PI * 2); g.fill();
-    g.fillStyle = state === 'selected' ? hex : '#ffffff';
+    g.fillStyle = '#4a3f33';
     g.font = `800 30px ${FONT_NUM}`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText(String(num), bx, by + 1);
 
     // 选项文字
-    g.fillStyle = '#f2f6ff';
-    g.shadowColor = state === 'selected' ? '#7fe8ff' : 'rgba(0,0,0,0.85)';
-    g.shadowBlur = state === 'selected' ? 18 : 10;
+    // 奶油底上用深棕字，柔和不像科技 UI
+    g.fillStyle = state === 'disabled' ? '#8a8a8a' : '#4a3f33';
+    g.shadowColor = 'rgba(255,255,255,0.9)';
+    g.shadowBlur = state === 'selected' ? 12 : 4;
     let fs = letters ? 104 : 78;
     const maxW = cw - 96 - 30 - (star ? 120 : 20);
     do {
@@ -351,16 +354,19 @@ export class OptionBoard {
 /* ══════════════════════════════════════════════════════════
    门架：钢桁架结构
    ══════════════════════════════════════════════════════════ */
+// 治愈系的赛架是「奶油白 + 马卡龙」，不是工业黑钢
 const gateMat = new THREE.MeshStandardMaterial({
-  color: STEEL, roughness: 0.44, metalness: 0.82,
+  color: 0xf4f0e6, roughness: 0.72, metalness: 0.06,
 });
+// 马卡龙描边色（四条车道对应四色）
+const LANE_PASTEL = [0xffb3b3, 0xffe0a3, 0xa8e6c4, 0xa8d8f0];
 const gateAccentMat = new THREE.MeshStandardMaterial({
-  color: 0x14202e, roughness: 0.5, metalness: 0.6,
+  color: 0xe8e2d4, roughness: 0.74, metalness: 0.04,
 });
-const gateReflectMat = new THREE.MeshStandardMaterial({
-  color: 0x8fd8f0, roughness: 0.16, metalness: 0.3,
-  emissive: new THREE.Color(0x33a8d0), emissiveIntensity: 0.55,
-});
+// 立柱上的彩色环：用四条车道的马卡龙色，成为「路标」而不是反光条
+const gateRingMats = LANE_PASTEL.map(c => new THREE.MeshStandardMaterial({
+  color: c, roughness: 0.58, metalness: 0.0,
+}));
 
 export class Gate {
   constructor() {
@@ -385,9 +391,14 @@ export class Gate {
       base.castShadow = true;
       this.group.add(base);
 
-      for (let i = 0; i < 3; i++) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.10, 0.30), gateReflectMat);
-        band.position.set(s * halfW, 1.10 + i * 2.0, 0);
+      // 立柱彩环：下而上顺序对应 1→4 车道色
+      for (let i = 0; i < 4; i++) {
+        const band = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.165, 0.165, 0.13, 12),
+          gateRingMats[i],
+        );
+        band.position.set(s * halfW, 1.15 + i * 1.55, 0);
+        band.castShadow = true;
         this.group.add(band);
       }
     }

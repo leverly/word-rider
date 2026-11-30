@@ -87,22 +87,22 @@ export const CONFIG = {
   laneCssColors: ['#e63946', '#ffc233', '#159a6e', '#1e7be0'],
   bikeZ: -2.2,
   // 贴地机位：赛道游戏的「街道感」来自低机位 + 广角
-  camFollowY: 1.92,
-  camFollowZ: 5.70,
+  camFollowY: 2.65,
+  camFollowZ: 6.20,
 
   // ── 相机体感（赛车游戏的镜头语言） ──
   cam: {
-    fovBase: 64,         // 广角：赛道游戏的基础视觉语言
-    fovSpeed: 17,        // 满速额外 FOV —— 速度感的主要来源
-    fovBoost: 12,        // 冲刺再叠
+    fovBase: 58,         // 略收 FOV：治愈系要看得清风景，不是隧道感
+    fovSpeed: 11,
+    fovBoost: 8,
     fovKick: 4.2,        // 换道瞬间的 FOV 冲击
     followX: 0.72,       // 相机横向跟随比例
     lagLambda: 6.2,      // 横向跟随弹簧刚度（略软，换道有甩感）
     lookAhead: 30,       // 视线前瞻距离
-    lookY: 1.05,         // 视线高度（贴近路面）
-    rollAmount: 0.42,    // 转向侧倾幅度基准
+    lookY: 1.55,         // 视线高度：略微看远，风景更多
+    rollAmount: 0.24,
     pitchAmount: 0.03,   // 加减速俯仰
-    bobAmp: 0.055,       // 高速路感颠簸
+    bobAmp: 0.030,
     bobFreq: 13,
     shakeDecay: 3.2,
   },

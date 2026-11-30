@@ -11,7 +11,10 @@ import { buildScenery } from './scenery.js';
 import { buildVehicle } from './vehicle-pbr.js';
 import { Gate, buildGhostGate } from './gate.js';
 import { WEATHERS, DEFAULT_WEATHER } from './weather-themes.js';
-import { createRain, createSnow, createStars, createHeadlight } from './atmosphere.js';
+import {
+  createRain, createSnow, createStars, createHeadlight,
+  createPollen, createFireflies, createButterflies,
+} from './atmosphere.js';
 import { clamp, damp } from '../core/utils.js';
 
 export class World {
@@ -68,7 +71,14 @@ export class World {
     this.snow = createSnow();
     this.stars = createStars();
     this.headlight = createHeadlight();
-    this.scene.add(this.rain.object, this.snow.object, this.stars, this.headlight.object);
+    // 趣味层：白天的飘絮与蝴蝶、夜里的萤火虫
+    this.pollen = createPollen();
+    this.fireflies = createFireflies();
+    this.butterflies = createButterflies();
+    this.scene.add(
+      this.rain.object, this.snow.object, this.stars, this.headlight.object,
+      this.pollen.object, this.fireflies.object, this.butterflies.object,
+    );
 
     this.camShake = 0;
     this.camLane = 1;
@@ -393,6 +403,9 @@ export class World {
 
     this.rain.update(dt, game.speed, time, this.camera);
     this.snow.update(dt, game.speed, time, this.camera);
+    this.pollen.update(dt, game.speed, time, this.camera);
+    this.fireflies.update(dt, game.speed, time, this.camera);
+    this.butterflies.update(dt, game.speed, time, this.camera);
     this.headlight.object.position.set(0, 0.62, -0.5);
 
     const u = this.gradePass.uniforms;
@@ -500,6 +513,16 @@ export class World {
 
     this.rain?.setOpacity(w.rain ? 0.55 : 0);
     this.snow?.setOpacity(w.snow ? 0.95 : 0);
+
+    // 趣味层按天气分配：
+    //   白天/雪：飘絮 + 蝴蝶（白天才有生物活动）
+    //   夜：萤火虫（治愈系夜景的灵魂）
+    //   雨：都关掉（雨太大，生物躲起来了）
+    const night = w.id === 'night';
+    const rainy = w.rain > 0;
+    this.pollen?.setOpacity(!night && !rainy ? 0.85 : 0);
+    this.fireflies?.setOpacity(night ? 1.0 : 0);
+    this.butterflies?.setOpacity(!night && !rainy ? 1 : 0);
     if (this.stars) {
       this.stars.visible = w.stars > 0;
       if (w.stars > 0) this.stars.material.opacity = w.stars;

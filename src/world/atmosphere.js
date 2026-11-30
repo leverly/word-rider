@@ -196,6 +196,262 @@ export function createSnow(count = 1600) {
 }
 
 /* ══════════════════════════════════════════════════════════
+   趣味粒子层
+   治愈系的关键不是「写实」，而是场景里始终有生命在动。
+   白天：飘絮 / 花粉；夜里：萤火虫；两者都用同一套 sprite 系统。
+   ══════════════════════════════════════════════════════════ */
+
+function makeSoftSprite(inner, outer) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 64;
+  const g = cv.getContext('2d');
+  const rg = g.createRadialGradient(32, 32, 0, 32, 32, 31);
+  rg.addColorStop(0, inner);
+  rg.addColorStop(0.32, outer);
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** 飘絮 / 花粉：白天空中缓慢飘浮的暖白小点 */
+export function createPollen(count = 420) {
+  const AREA = 46;
+  const H = 14;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(count * 3);
+  const phase = new Float32Array(count);
+  const speed = new Float32Array(count);
+  const size = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * AREA;
+    pos[i * 3 + 1] = Math.random() * H;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * AREA - 6;
+    phase[i] = Math.random() * Math.PI * 2;
+    speed[i] = 0.28 + Math.random() * 0.55;
+    size[i] = 0.055 + Math.random() * 0.085;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+
+  const tex = makeSoftSprite('rgba(255,252,225,0.95)', 'rgba(255,240,180,0.42)');
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: tex },
+      uOpacity: { value: 0 },
+      uTime: { value: 0 },
+      uDrift: { value: 0 },
+      uPixelRatio: { value: Math.min(devicePixelRatio, 2) },
+    },
+    vertexShader: /* glsl */`
+      attribute float aPhase, aSpeed, aSize;
+      uniform float uTime, uDrift, uPixelRatio;
+      varying float vA;
+      void main(){
+        vec3 p = position;
+        // 缓慢上浮 + 三轴摆动（每颗相位不同，避免成群同步）
+        p.y = mod(p.y + uTime * aSpeed * 0.42, ${H.toFixed(1)});
+        p.x += sin(uTime * 0.55 + aPhase) * 1.6;
+        p.z += cos(uTime * 0.44 + aPhase * 1.6) * 1.4;
+        // 随车速整体后飘
+        p.z += uDrift;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float d = -mv.z;
+        vA = smoothstep(52.0, 4.0, d) * smoothstep(0.4, 2.4, d);
+        gl_PointSize = aSize * 620.0 * uPixelRatio / max(d, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uTex;
+      uniform float uOpacity;
+      varying float vA;
+      void main(){
+        vec4 t = texture2D(uTex, gl_PointCoord);
+        if (t.a < 0.01) discard;
+        gl_FragColor = vec4(t.rgb, t.a * vA * uOpacity);
+      }
+    `,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+
+  return {
+    object: pts,
+    setOpacity(v) { mat.uniforms.uOpacity.value = v; },
+    update(dt, speed, time, camera) {
+      mat.uniforms.uTime.value = time;
+      // 车速把飘絮往后带（速度感 + 生命感同时成立）
+      mat.uniforms.uDrift.value = (mat.uniforms.uDrift.value + speed * dt * 0.30) % 60;
+      pts.position.set(camera.position.x, 0, camera.position.z - 6);
+    },
+  };
+}
+
+/** 萤火虫：夜间路两侧草丛里的暖黄小光点，会呼吸 */
+export function createFireflies(count = 260) {
+  const AREA = 40;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(count * 3);
+  const phase = new Float32Array(count);
+  const size = new Float32Array(count);
+  const bob = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    // 只在路两侧的草带里（中间路面不放，避免挡视线）
+    const side = Math.random() < 0.5 ? -1 : 1;
+    pos[i * 3] = side * (8 + Math.random() * 16);
+    pos[i * 3 + 1] = 0.35 + Math.random() * 2.2;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * AREA - 10;
+    phase[i] = Math.random() * Math.PI * 2;
+    size[i] = 0.10 + Math.random() * 0.13;
+    bob[i] = 0.25 + Math.random() * 0.6;
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('aBob', new THREE.BufferAttribute(bob, 1));
+
+  const tex = makeSoftSprite('rgba(255,255,215,1)', 'rgba(210,255,130,0.45)');
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: tex },
+      uOpacity: { value: 0 },
+      uTime: { value: 0 },
+      uPixelRatio: { value: Math.min(devicePixelRatio, 2) },
+    },
+    vertexShader: /* glsl */`
+      attribute float aPhase, aSize, aBob;
+      uniform float uTime, uPixelRatio;
+      varying float vA;
+      void main(){
+        vec3 p = position;
+        // 缓慢游走 + 上下浮动
+        p.x += sin(uTime * 0.42 + aPhase * 1.4) * 1.3;
+        p.y += sin(uTime * aBob + aPhase) * 0.5;
+        p.z += cos(uTime * 0.36 + aPhase) * 1.1;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float d = -mv.z;
+        // 呼吸闪烁：每只节奏不同
+        float blink = 0.30 + 0.70 * pow(0.5 + 0.5 * sin(uTime * 1.5 + aPhase * 3.0), 2.0);
+        vA = blink * smoothstep(46.0, 5.0, d) * smoothstep(1.0, 3.0, d);
+        gl_PointSize = aSize * 420.0 * uPixelRatio / max(d, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform sampler2D uTex;
+      uniform float uOpacity;
+      varying float vA;
+      void main(){
+        vec4 t = texture2D(uTex, gl_PointCoord);
+        if (t.a < 0.01) discard;
+        gl_FragColor = vec4(t.rgb, t.a * vA * uOpacity);
+      }
+    `,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+
+  return {
+    object: pts,
+    setOpacity(v) { mat.uniforms.uOpacity.value = v; },
+    update(dt, speed, time, camera) {
+      mat.uniforms.uTime.value = time;
+      pts.position.set(camera.position.x, 0, camera.position.z - 8);
+      // 萤火虫不随车速后飘（它们是「停在那儿」的生物）
+    },
+  };
+}
+
+/** 蝴蝶：白天在路侧草丛上方飞舞，有翅膀扇动 */
+export function createButterflies(count = 14) {
+  const group = new THREE.Group();
+  const wings = [];
+
+  // 翅膀形状：一片小椭圆
+  const wingShape = new THREE.Shape();
+  wingShape.ellipse(0, 0, 0.16, 0.11, 0, Math.PI * 2, false, 0);
+  const wingGeo = new THREE.ShapeGeometry(wingShape, 8);
+
+  const COLORS = [0xfff0a8, 0xffd0e0, 0xa8e8ff, 0xffc890];
+
+  for (let i = 0; i < count; i++) {
+    const b = new THREE.Group();
+    const col = COLORS[i % COLORS.length];
+    const mat = new THREE.MeshBasicMaterial({
+      color: col, transparent: true, opacity: 0.92,
+      side: THREE.DoubleSide, depthWrite: false,
+    });
+
+    const wl = new THREE.Mesh(wingGeo, mat);
+    wl.position.x = -0.14;
+    const wr = new THREE.Mesh(wingGeo, mat);
+    wr.position.x = 0.14;
+    wr.scale.x = -1;
+    b.add(wl, wr);
+
+    // 小身体
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.018, 0.10, 3, 6),
+      new THREE.MeshBasicMaterial({ color: 0x3a2a1a, transparent: true, opacity: 0.85 }),
+    );
+    body.rotation.z = Math.PI / 2;
+    b.add(body);
+
+    const side = i % 2 === 0 ? -1 : 1;
+    b.userData = {
+      side,
+      x0: side * (8 + Math.random() * 9),
+      z0: (Math.random() - 0.5) * 60 - 6,
+      y0: 0.9 + Math.random() * 1.6,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.7 + Math.random() * 0.8,
+      flap: 8 + Math.random() * 6,
+      wl, wr,
+    };
+    group.add(b);
+    wings.push(b);
+  }
+
+  return {
+    object: group,
+    setOpacity(v) { group.visible = v > 0.01; },
+    update(dt, speed, time, camera) {
+      if (!group.visible) return;
+      group.position.z = camera.position.z * 0 + 0;   // 蝴蝶绑定世界坐标，不跟相机
+      for (const b of wings) {
+        const u = b.userData;
+        const t = time * u.speed + u.phase;
+        // 8 字形飘飞
+        b.position.set(
+          u.x0 + Math.sin(t * 0.8) * 2.2,
+          u.y0 + Math.sin(t * 1.6) * 0.42,
+          u.z0 + Math.cos(t * 0.6) * 2.6,
+        );
+        b.rotation.y = Math.sin(t * 0.5) * 0.9;
+        b.rotation.z = Math.sin(t * 1.3) * 0.15;
+        // 扇翅
+        const f = Math.sin(time * u.flap + u.phase);
+        u.wl.rotation.z = f * 0.9;
+        u.wr.rotation.z = -f * 0.9;
+      }
+    },
+  };
+}
+
+/* ══════════════════════════════════════════════════════════
    星空
    ══════════════════════════════════════════════════════════ */
 export function createStars(count = 2200) {
