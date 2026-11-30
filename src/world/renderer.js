@@ -235,12 +235,11 @@ export function createComposer(renderer, scene, camera, width, height, quality =
   const grade = new ShaderPass(GRADE_SHADER);
   composer.addPass(grade);
 
-  if (quality === 'high') {
-    const smaa = new SMAAPass(width, height);
-    composer.addPass(smaa);
-  }
+  const smaa = new SMAAPass(width, height);
+  smaa.enabled = quality === 'high';
+  composer.addPass(smaa);
 
-  return { composer, gradePass: grade, bloomPass: bloom, gtaoPass: null };
+  return { composer, gradePass: grade, bloomPass: bloom, smaaPass: smaa, gtaoPass: null };
 }
 
 /* ══════════════════════════════════════════════════════════

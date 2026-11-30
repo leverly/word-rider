@@ -42,12 +42,13 @@ export class World {
     this.camera.lookAt(CONFIG.laneX[1], CONFIG.cam.lookY, -CONFIG.cam.lookAhead);
 
     this.renderer = createRenderer(canvas, width, height, quality);
-    const { composer, gradePass, bloomPass, gtaoPass } = createComposer(
+    const { composer, gradePass, bloomPass, smaaPass, gtaoPass } = createComposer(
       this.renderer, this.scene, this.camera, width, height, quality,
     );
     this.composer = composer;
     this.gradePass = gradePass;
     this.bloomPass = bloomPass;
+    this.smaaPass = smaaPass;
     this.gtaoPass = gtaoPass;
 
     this.lights = createLights(this.scene, this.theme);
@@ -723,6 +724,7 @@ export class World {
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.renderer.shadowMap.enabled = q !== 'low';
     if (this.bloomPass) this.bloomPass.enabled = q !== 'low';
+    if (this.smaaPass) this.smaaPass.enabled = q === 'high';
     this.resize(this.width, this.height);
   }
 
