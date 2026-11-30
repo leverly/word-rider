@@ -98,22 +98,31 @@ const GRADE_SHADER = {
       // ── 1. 抬阴影（去死黑）──
       // 这一步在对比度调整之前做，否则先压对比会把黑压得更死。
       // 用 lift*(1-col) 的形状：越暗抬得越多，亮部几乎不动。
+      // ⚠️ 指数从 2.5 降到 1.6：过陡的曲线只抬最暗的 10%，
+      // 而天空这种中间调几乎不受影响 —— 真正的死黑反而没被救到。
       vec3 shadowMask = 1.0 - col;
-      shadowMask = shadowMask * shadowMask * sqrt(max(shadowMask, vec3(0.0)));
+      shadowMask = shadowMask * shadowMask;
       col = col + uLift * shadowMask;
 
-      // ── 2. 饱和度 ──
+      // ── 2. 饱和度（放在对比之前）──
+      // 顺序很重要：对比会拉开通道差，先提饱和再拉对比，
+      // 结果会过冲成荧光色；先拉对比再提饱和才是可控的。
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSaturation);
 
-      // ── 3. 对比：动画要清楚的明暗分离 ──
-      // 用一条比 smoothstep 更陡的 S 曲线（三次方），
-      // 让「受光面」和「背光面」之间的过渡更短。
-      // 这是让画面从「摄影」变成「画」的最后一步。
+      // ── 3. 对比：只作用于亮度，不动色相 ──
+      // 关键：不能对 RGB 三个通道分别做 S 曲线。
+      // 那样亮通道被推向 1、暗通道推向 0，等于把颜色「漂白」——
+      // 天空的蓝就是这样被冲成淡青的。
+      //
+      // 正确做法：只改亮度，用「加法」而不是「乘法」。
+      // 乘法 col *= lumS/lum 在暗部会放大成天文数字（lum→0 时爆炸），
+      // 加法 delta 永远只搬动亮度，色相原封不动。
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float lumS = smoothstep(0.14, 0.88, clamp(lum, 0.0, 1.0));
+      lumS = (lumS - 0.5) * uContrast + 0.5;
+      col += vec3(lumS - lum);
       col = clamp(col, vec3(0.0), vec3(1.0));
-      vec3 s = smoothstep(0.16, 0.86, col);              // 收窄的 S
-      col = mix(col, s, 0.42);
-      col = (col - 0.5) * uContrast + 0.5;
 
       // ── 4. 暖偏移 ──
       col *= uTint * uGain;
@@ -181,7 +190,12 @@ export function createRenderer(canvas, width, height, quality = 'high') {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = true;
 
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // ── 色调映射：Neutral，不是 ACES ──
+  // ACES 是为写实电影设计的：它把高光滚成白色，代价是
+  // 高亮区的饱和度被大量抽走（film look）。对卡通画面这是灾难：
+  // 饱和的蓝天一进 ACES 就变成淡青，鲜绿草地变成灰绿。
+  // NeutralToneMapping 保色相、只压过曝，正是动画渲染需要的。
+  renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 

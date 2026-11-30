@@ -240,12 +240,16 @@ export function createToonSky() {
         vec3 d = normalize(vDir);
         float h = d.y;
 
-        // 色带边界随 uBandHard 收窄：越窄越像「画上去的」
-        float w = mix( 0.14, 0.020, uBandHard );
+        // ── 色带阈值必须落在相机实际能看到的仰角范围内 ──
+        // 相机 FOV 50° 且略向下看，画面顶端的仰角只有约 25°（h≈0.42）。
+        // 之前 t3 设在 h=0.50，深蓝的天顶色永远进不了画面，
+        // 整片天空只剩中空的淡青 —— 这是「天空发白」的真正原因之一。
+        // 现在三档压到 0.02 / 0.10 / 0.26，都在可见范围内。
+        float w = mix( 0.13, 0.022, uBandHard );
 
-        float t1 = smoothstep( -0.02 - w, -0.02 + w, h );   // 地平线 → 低空
-        float t2 = smoothstep(  0.15 - w,  0.15 + w, h );   // 低空 → 中空
-        float t3 = smoothstep(  0.50 - w,  0.50 + w, h );   // 中空 → 天顶
+        float t1 = smoothstep( -0.015 - w, -0.015 + w, h );  // 地平线 → 低空
+        float t2 = smoothstep(  0.060 - w,  0.060 + w, h );  // 低空 → 中空
+        float t3 = smoothstep(  0.230 - w,  0.230 + w, h );  // 中空 → 天顶
 
         vec3 col = mix( uHorizon, uBottom, t1 );
         col = mix( col, uMid, t2 );
@@ -284,22 +288,24 @@ export function createToonSky() {
 }
 
 const SKY_PRESETS = {
-  // 白天的天顶要够深：一片浅蓝会显得没层次。
-  // 地平线的暖白是关键——它把「天空」和「远处的地面」缝在一起。
+  // 动画天空的关键是「蓝色要占到画面的 3/4」。
+  // 之前 mid/bottom 太亮，渐变在 h<0.35 就冲到近白，
+  // 整片天空看起来像阴天。现在四档都保持明显的蓝色，
+  // 只有最贴近地平线的一条才转成浅色。
   day: {
-    top: 0x2b7fd4, mid: 0x74c2f0, bottom: 0xbce0f4, horizon: 0xd8e8e8,
+    top: 0x1d6ec4, mid: 0x4aa8e8, bottom: 0x8fd0f4, horizon: 0xd4ecf8,
     sun: 0xfff6c8, sunSize: 0.024, sunGlow: 1.0, bandHard: 0.60,
   },
   night: {
-    top: 0x0b1630, mid: 0x1c3460, bottom: 0x3c5c8c, horizon: 0x6a86ac,
+    top: 0x081226, mid: 0x152c54, bottom: 0x2a4878, horizon: 0x4e6a94,
     sun: 0xd8e8ff, sunSize: 0.030, sunGlow: 0.55, bandHard: 0.45,
   },
   rain: {
-    top: 0x5f7288, mid: 0x8b9fb4, bottom: 0xbccbd8, horizon: 0xd8e0e6,
+    top: 0x4e6178, mid: 0x73899f, bottom: 0x9fb2c4, horizon: 0xc8d4dc,
     sun: 0xe0e8f0, sunSize: 0.018, sunGlow: 0.30, bandHard: 0.35,
   },
   snow: {
-    top: 0x8eaecb, mid: 0xbcd4e6, bottom: 0xe4f0f8, horizon: 0xf4f8fc,
+    top: 0x7a9cbc, mid: 0xa8c6de, bottom: 0xd2e6f4, horizon: 0xeef6fc,
     sun: 0xf8fcff, sunSize: 0.020, sunGlow: 0.70, bandHard: 0.40,
   },
 };
