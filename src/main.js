@@ -281,6 +281,7 @@ async function main() {
   function onRoundEnd(payload) {
     sfx.setWeatherAmbient(world.themeId, false);
     if (payload.isLast && game.totalRounds === 1) {
+      game.state = STATE.FINISHED;
       showFinal();
       return;
     }
@@ -295,12 +296,16 @@ async function main() {
         ui.show('countdown');
         ui.setCountdown(3);
       } else {
+        game.state = STATE.FINISHED;
         showFinal();
       }
     });
   }
 
+  let matchFinalized = false;
   function showFinal() {
+    if (matchFinalized) return;
+    matchFinalized = true;
     const sum = game.matchSummary();
     const best = getBest();
     if (sum.score > best) setBest(sum.score);
@@ -336,6 +341,7 @@ async function main() {
       }
     }
     lastOpts = { ...runOpts };
+    matchFinalized = false;
     sfx.init();
     sfx.resume();
 
