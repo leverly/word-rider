@@ -67,14 +67,18 @@ export const WEATHERS = {
     light: {
       // 卡通渲染对弱光很敏感：阴天也要保证足够的环境填充，
       // 否则阶梯光照会把树压成纯黑剪影
-      hemiSky: 0xa8c4dc, hemiGround: 0x5a6a62, hemiInt: 0.72,
-      sunColor: 0xdae6f2, sunInt: 0.80,
-      fillColor: 0xa8c4dc, fillInt: 0.20,
+      // 雨天也要有足够的天光：阴天只是「没有强直射」，
+      // 不是「没有光」。天光压太低会让草地和路面塌成黑色，
+      // 而远处又因为雾变白，形成「近黑远白」的断层。
+      hemiSky: 0xbcd4e8, hemiGround: 0x6a7a72, hemiInt: 1.15,
+      sunColor: 0xdae6f2, sunInt: 0.90,
+      fillColor: 0xbcd4e8, fillInt: 0.30,
     },
     sunDir: [-0.42, 0.80, 0.44],
-    // 雨天保留较重的雾：这是「雨幕」的一部分，不是灰
-    fog: { color: 0xb8c8d8, near: 260, far: 1100 },
-    exposure: 0.94,
+    // 雨天的雾要「远而淡」：太近会在远处形成一条生硬的白墙，
+    // 把地平线切成两段。雨幕感靠雨丝本身表达，不靠浓雾。
+    fog: { color: 0xa8bccc, near: 700, far: 2200 },
+    exposure: 1.06,
     grade: { saturation: 0.92, contrast: 1.04, vignette: 0.20 },
     roadWet: 0.92,          // 近满湿：镜面反射雨天路面
     lampOn: true,
@@ -90,14 +94,16 @@ export const WEATHERS = {
     skyIntensity: 0.42,
     bgIntensity: 0.72,
     light: {
-      hemiSky: 0xc8dcf0, hemiGround: 0x96a6b4, hemiInt: 0.58,
-      sunColor: 0xeef4fc, sunInt: 0.90,
-      fillColor: 0xb8cade, fillInt: 0.16,
+      // 雪天要「亮」：雪本身是高反照率材质，画面偏暗就不像雪。
+      // 天光给足 + 曝光抬起来，让雪地接近白而不是灰蓝。
+      hemiSky: 0xd8e8f8, hemiGround: 0xb0c0cc, hemiInt: 1.05,
+      sunColor: 0xf4f8ff, sunInt: 1.00,
+      fillColor: 0xc8d8e8, fillInt: 0.28,
     },
     sunDir: [-0.48, 0.76, 0.46],
-    // 雪天雾最重：雪幕遮住远处是真实且好看的
-    fog: { color: 0xdce8f0, near: 180, far: 900 },
-    exposure: 0.86,
+    // 雪天雾要「远而柔」：太近会形成一条白墙把地平线切断。
+    fog: { color: 0xd0e0ec, near: 600, far: 2000 },
+    exposure: 1.02,
     grade: { saturation: 0.96, contrast: 1.03, vignette: 0.18 },
     roadWet: 0.30,
     lampOn: true,

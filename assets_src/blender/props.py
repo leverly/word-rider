@@ -118,8 +118,11 @@ def leaf_cluster(name, center, radius, mats, count=1, squash=0.80, seed=0,
                       rnd.uniform(-0.26, 0.26) * radius))
         elems.append((center + off, radius * rnd.uniform(0.62, 0.86),
                       (1.0, 1.0, squash)))
+    # resolution 直接决定三角面数。0.10 时一颗针叶树约 1.7 万面，
+    # 场景里有近 400 棵 = 670 万面，是最大的性能负担。
+    # 0.17 仍能保持轮廓圆润（团块本身已经很大），面数降到约 1/3。
     blob = metaball_blob(f'{name}Blob', elems,
-                         resolution=radius * 0.10, smooth_iter=1)
+                         resolution=radius * 0.17, smooth_iter=1)
 
     # 起伏：低频做大的鼓包（云的轮廓），高频只做很轻的表面不平整。
     # 强度不能大，否则团块会碎成花椰菜。

@@ -233,14 +233,18 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   // vertexColors 必须在创建时传进去：它是编译期宏，事后改会静默失效
   // （之前草地一片纯绿就是这个原因）。
   const grassTex = isSnow ? null : makeGrassPatchTexture();
+  // 夜间草地不能太暗：卡通夜景里草地是「深蓝绿」，还能看出是草地。
+  // 写实夜景才允许暗部死黑，动画里那会让画面塌成一片。
   const groundMat = toonMaterial(
-    isSnow ? 0xeef6ff : (isNight ? 0x3f5a4c : 0x6cb85c),
+    isSnow ? 0xeef6ff : (isNight ? 0x6f8f7e : 0x6cb85c),
     {
       fog: true, rim: 0,
       vertexColors: !isSnow,
       map: grassTex,
     },
   );
+  // 雪天专用材质：无贴图、无顶点色、纯白偏冷
+  const snowGroundMat = toonMaterial(0xf4f8ff, { fog: true, rim: 0 });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(0, -0.02, Z_FAR * 0.5);
   ground.receiveShadow = true;
@@ -512,14 +516,21 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     const wet2 = next.roadWet;
 
     // 卡通化后只需换颜色：湿路面更深、雪地更亮
+    // 雪天路面要明显变浅：雪覆盖的沥青是灰白，不是深灰。
+    // 之前用 0x8a8e9a 仍然偏暗，和雪地的白形成生硬的反差。
     roadMat.color.setHex(
       night ? 0x343742
-        : snow ? 0x8a8e9a
+        : snow ? 0xa8b0bc
           : wet2 > 0.4 ? 0x5c606a : 0x74787f,
     );
     hlMat.opacity = night ? 0.20 : 0.09;
 
-    groundMat.color.setHex(snow ? 0xeef6ff : (night ? 0x3f5a4c : 0x6cb85c));
+    // 雪天换一套「纯雪」材质：草地贴图 + 顶点色都是草专属的外观，
+    // 留着会让雪地上透出绿色的草纹。
+    // 换材质而不是改材质：map / vertexColors 都是编译期宏，
+    // 运行时改它们不会重建 program，只会静默失效。
+    ground.material = snow ? snowGroundMat : groundMat;
+    groundMat.color.setHex(night ? 0x6f8f7e : 0x6cb85c);
 
     if (lake) {
       lake.userData.baseHex = night ? 0x1e3a5c : snow ? 0x9cc4dc : 0x59b8e8;

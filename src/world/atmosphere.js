@@ -44,15 +44,20 @@ export function createRain(count = 1400) {
         float fall = mod(iOffset.y - uTime * iData.x, uHeight);
         p.y *= iData.y;
         p.y += fall;
-        // 随车速向后倾斜（雨丝被风吹斜）
-        p.z += (fall / uHeight) * uTilt * 5.0;
+        // 随车速向后倾斜（雨丝被风吹斜）。
+        // ⚠️ 倾斜量必须按「雨丝自身长度」算，不能按 fall。
+        // 按 fall 算时（fall 最大 24）整条雨丝会横移 5 米，
+        // 在近处变成一根贯穿画面的长斜线 —— 这就是那两条竖线的来源。
+        p.z += (iData.y * 0.5) * uTilt * 0.8;
         // 水平微摆
         p.x += sin(uTime * 2.0 + iData.z) * 0.10;
         vec3 world = vec3(iOffset.x, 0.0, iOffset.z) + p;
         vec4 mv = modelViewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mv;
         float d = -mv.z;
-        vAlpha = smoothstep(64.0, 5.0, d) * smoothstep(0.5, 2.0, d);
+        // 近处（d < 2）完全淡出：贴着镜头的雨丝会被拉成一根粗线，
+        // 那是 3D 雨的经典瑕疵。
+        vAlpha = smoothstep(64.0, 5.0, d) * smoothstep(2.0, 4.5, d);
       }
     `,
     fragmentShader: /* glsl */`
@@ -302,8 +307,10 @@ const SKY_PRESETS = {
     sun: 0xd8e8ff, sunSize: 0.030, sunGlow: 0.55, bandHard: 0.45,
   },
   rain: {
-    top: 0x4e6178, mid: 0x73899f, bottom: 0x9fb2c4, horizon: 0xc8d4dc,
-    sun: 0xe0e8f0, sunSize: 0.018, sunGlow: 0.30, bandHard: 0.35,
+    // 阴天不是「灰白一片」：天顶是深的灰蓝，只有地平线转亮。
+    // 灰到发白会让整个画面失去层次，看起来像没渲染完。
+    top: 0x3a4a5e, mid: 0x5e7288, bottom: 0x8b9fb2, horizon: 0xbccad6,
+    sun: 0xe0e8f0, sunSize: 0.018, sunGlow: 0.30, bandHard: 0.30,
   },
   snow: {
     top: 0x7a9cbc, mid: 0xa8c6de, bottom: 0xd2e6f4, horizon: 0xeef6fc,
@@ -420,10 +427,12 @@ export function createToonClouds(count = 34) {
       const night = w.id === 'night';
       const rain = w.id === 'rain';
       const snow = w.snow > 0;
-      bodyMat.color.setHex(night ? 0x3c4e6e : rain ? 0xa8b8c8 : 0xffffff);
-      baseMat.color.setHex(night ? 0x28354e : rain ? 0x8a9cae : 0xd8e4f2);
-      bodyMat.emissiveIntensity = night ? 0.05 : rain ? 0.08 : 0.10;
-      baseMat.emissiveIntensity = night ? 0.06 : 0.14;
+      // 雨天云要「厚」不是「黑」：底色抬亮 + 靠 emissive 自发光
+      // 补一点天光，否则云会变成天空上的深色斑块。
+      bodyMat.color.setHex(night ? 0x3c4e6e : rain ? 0xc8d4e0 : 0xffffff);
+      baseMat.color.setHex(night ? 0x28354e : rain ? 0xa8b8c8 : 0xd8e4f2);
+      bodyMat.emissiveIntensity = night ? 0.05 : rain ? 0.16 : 0.10;
+      baseMat.emissiveIntensity = night ? 0.06 : rain ? 0.12 : 0.14;
       // 雪天云最厚，不隐藏
       group.visible = true;
     },

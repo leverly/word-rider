@@ -436,9 +436,10 @@ export async function buildScenery(scene, weather) {
 
       mat.color.copy(base);
       if (snow) {
-        // 雪：压暗 + 向冷白偏移（雪覆盖的视觉）
-        mat.color.lerp(new THREE.Color(0.86, 0.91, 0.96), 0.38);
-        mat.color.multiplyScalar(0.90);
+        // 雪覆盖：明显变白，不能压暗。
+        // 压暗 + 只混 38% 冷白的结果是「脏青绿」，看起来像脏了的树。
+        // 树冠、灌木、岩石上盖雪应该是接近白的高明度色。
+        mat.color.lerp(new THREE.Color(0.93, 0.96, 1.0), 0.72);
       } else if (night) {
         mat.color.multiplyScalar(0.52);
         mat.color.lerp(new THREE.Color(0.10, 0.15, 0.26), 0.30);
