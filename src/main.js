@@ -350,9 +350,9 @@ async function main() {
     }
     world.setGarageView(false);
     world.resetView();
+    clearGatesVisual();
 
     game = new Game({ bank, srs, world, audio, onEvent: handleEvent });
-    world.resetGatePool();
     game.reset(runOpts);
     game.state = STATE.MENU;
 
