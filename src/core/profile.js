@@ -102,6 +102,18 @@ export class Profile {
     this.data = this._load();
     this._refreshDaily();
     if (this._isFresh) this.save();
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('storage', (e) => {
+        if (e.key === PROFILE_KEY) this.data = this._load();
+      });
+    }
+  }
+
+  /** 写入前重新读取最新存储，避免多标签页互相覆盖已购买装扮与金币 */
+  _syncLatest() {
+    try {
+      if (localStorage.getItem(PROFILE_KEY)) this.data = this._load();
+    } catch { /* ignore */ }
   }
 
   _load() {
@@ -186,6 +198,7 @@ export class Profile {
   }
 
   buyAndEquip(cat, id, price, equipKey, equipVal) {
+    this._syncLatest();
     if (!this.isOwned(cat, id)) {
       if (this.data.coins < price) return { ok: false, reason: 'coins' };
       this.data.coins -= price;
@@ -198,11 +211,13 @@ export class Profile {
   }
 
   equip(equipKey, val) {
+    this._syncLatest();
     this.data.equipped[equipKey] = val;
     this.save();
   }
 
   claimMission(id) {
+    this._syncLatest();
     const m = this.data.daily?.items?.find(x => x.id === id);
     if (!m || m.claimed || m.progress < m.target) return 0;
     m.claimed = true;
@@ -228,6 +243,7 @@ export class Profile {
 
   /** 一局结束后结算 XP、金币、每日任务、成就与错题本 */
   recordMatch(bankId, sum) {
+    this._syncLatest();
     this._refreshDaily();
     const prevLv = this.getLevelInfo().lv;
 
