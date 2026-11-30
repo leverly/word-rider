@@ -550,9 +550,10 @@ export class World {
   update(dt, game, time) {
     const hud = game.hud;
     const isMenu = game.state === 'menu';
-    const rideSpeed = isMenu ? 9.5 : game.speed;
-    const speedRatio = isMenu ? 0.25 : hud.speedRatio;
-    const isFever = !isMenu && (hud.combo >= 10 || game.active.boost > 0);
+    const isPaused = game.state === 'paused';
+    const rideSpeed = isPaused ? 0 : isMenu ? 9.5 : game.speed;
+    const speedRatio = isPaused ? 0 : isMenu ? 0.25 : hud.speedRatio;
+    const isFever = !isMenu && !isPaused && (hud.combo >= 10 || game.active.boost > 0);
 
     let bx = 0;
     if (this.bike) {

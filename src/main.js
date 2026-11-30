@@ -81,7 +81,11 @@ async function main() {
 
   const ui = new UI({
     onStart: (opts) => startRun(opts),
-    onResume: () => { game.resume(); ui.show('hud'); },
+    onResume: () => {
+      game.resume();
+      ui.show(game.state === STATE.COUNTDOWN ? 'countdown' : 'hud');
+      if (game.state === STATE.RIDING) sfx.setWeatherAmbient(world.themeId, true);
+    },
     onRestart: () => startRun(lastOpts),
     onQuit: () => quitToMenu(),
     onTogglePause: () => togglePause(),
@@ -169,13 +173,13 @@ async function main() {
     const res = profile.buyAndEquip(cat, id, price, eqKey, eqVal);
     if (!res.ok) {
       sfx.wrong();
-      ui.toast(`金币不足（需要 🪙${price}），骑行答题即可赚取！`, '🪙');
+      ui.toast(`金币不足（需要 ${price} 金币），骑行答题即可赚取！`, 'coin');
       return;
     }
 
     if (!wasOwned) {
       sfx.unlock();
-      ui.toast('解锁成功，已为你装备！', '✨');
+      ui.toast('解锁成功，已为你装备！', 'spark');
     } else {
       sfx.click();
     }
@@ -198,7 +202,7 @@ async function main() {
     }
 
     if (res.unlockedAch?.length) {
-      for (const a of res.unlockedAch) ui.toast(`解锁成就「${a.name}」+🪙${a.reward}`, a.icon);
+      for (const a of res.unlockedAch) ui.toast(`解锁成就「${a.name}」+${a.reward} 金币`, a.icon);
     }
     ui.syncProfile(profile, bank.id);
   }
@@ -208,7 +212,7 @@ async function main() {
     const reward = profile.claimMission(id);
     if (reward > 0) {
       sfx.coin();
-      ui.toast(`任务奖励已领取 +🪙${reward}`, '🎉');
+      ui.toast(`任务奖励已领取 +${reward} 金币`, 'coin');
       ui.syncProfile(profile, bank.id);
     }
   }
@@ -391,8 +395,8 @@ async function main() {
   function togglePause() {
     if (game.state === STATE.PAUSED) {
       game.resume();
-      ui.show('hud');
-      sfx.setWeatherAmbient(world.themeId, true);
+      ui.show(game.state === STATE.COUNTDOWN ? 'countdown' : 'hud');
+      if (game.state === STATE.RIDING) sfx.setWeatherAmbient(world.themeId, true);
     } else if ([STATE.RIDING, STATE.FEEDBACK, STATE.COUNTDOWN].includes(game.state)) {
       game.pause();
       sfx.setWeatherAmbient(world.themeId, false);
@@ -413,7 +417,7 @@ async function main() {
     profile.data.quality = q;
     profile.save();
     world.setQuality(q);
-    ui.toast(q === 'high' ? '已切换至高清画质' : '已切换至流畅画质', '🖥️');
+    ui.toast(q === 'high' ? '已切换至高清画质' : '已切换至流畅画质', 'HD');
   }
 
   function refreshStart() {
@@ -445,8 +449,7 @@ async function main() {
     if (k === 'escape') {
       const modalOpen = document.querySelector('.drawer-wrap.open, .modal-wrap.open');
       if (modalOpen) { ui.closeAllModals(); e.preventDefault(); return; }
-      if (ui.current === 'pause') { game.resume(); ui.show('hud'); }
-      else togglePause();
+      togglePause();
       e.preventDefault();
       return;
     }
@@ -537,7 +540,7 @@ async function main() {
 
   if (profile.dailyBonusAwarded) {
     const b = profile.dailyBonusAwarded;
-    ui.toast(`连续打卡第 ${b.streak} 天！获赠 +🪙${b.coins}`, '🔥');
+    ui.toast(`连续打卡第 ${b.streak} 天！获赠 +${b.coins} 金币`, 'flame');
   }
 
   window.__rider = {

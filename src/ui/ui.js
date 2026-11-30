@@ -481,10 +481,11 @@ export class UI {
     });
   }
 
-  toast(text, icon = '✨') {
+  toast(text, icon = '★') {
     const layer = $('#toast-layer');
     if (!layer) return;
-    const t = el('div', 'toast', `<span>${icon}</span><b>${escapeHtml(text)}</b>`);
+    const badge = ICO[icon] || `<span>${escapeHtml(icon)}</span>`;
+    const t = el('div', 'toast', `${badge}<b>${escapeHtml(text)}</b>`);
     layer.appendChild(t);
     setTimeout(() => t.classList.add('out'), 2400);
     setTimeout(() => t.remove(), 2800);
@@ -623,9 +624,9 @@ export class UI {
           <button class="btn-ghost" id="btn-quit">回到首页</button>
         </div>
         <div class="dialog-opts">
-          <label class="slider-row"><span>🎵 音乐音量</span><input type="range" id="rng-bgm" min="0" max="100" value="55"></label>
-          <label class="slider-row"><span>🔔 音效音量</span><input type="range" id="rng-sfx" min="0" max="100" value="85"></label>
-          <label class="slider-row"><span>🗣️ 语音音量</span><input type="range" id="rng-voice" min="0" max="100" value="100"></label>
+          <label class="slider-row"><span>音乐音量</span><input type="range" id="rng-bgm" min="0" max="100" value="55"></label>
+          <label class="slider-row"><span>音效音量</span><input type="range" id="rng-sfx" min="0" max="100" value="85"></label>
+          <label class="slider-row"><span>语音音量</span><input type="range" id="rng-voice" min="0" max="100" value="100"></label>
           <label><input type="checkbox" id="chk-sound" checked> 开启全部声音</label>
           <label><input type="checkbox" id="chk-quality" checked> 高清抗锯齿画质（实时生效）</label>
         </div>
