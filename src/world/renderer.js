@@ -15,23 +15,24 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 /* ══════════════════════════════════════════════════════════
-   最终调色：治愈系（Studio Ghibli / A Short Hike / Animal Crossing 那一路）
+   最终调色：3D 动画（Pixar / Disney / Animal Crossing）
 
-   与赛车风格的取舍
-   - 赛车：强对比、死黑阴影、青蓝暗部、重暗角、高速强模糊
-   - 治愈：低对比、抬亮的阴影、暖阳光、几乎无暗角、柔和的气流感
+   与「治愈系写实」的区别
+   治愈系：低对比、雾感、柔光、低饱和 —— 追求「舒服」
+   动画感：明暗分离硬、色彩饱和、暗部偏冷、无雾感 —— 追求「形」
 
-   治愈系的核心不是「加复古滤镜」，而是这三件事：
-   1. 阴影不是黑的，而是被环境光填满的柔和蓝紫
-   2. 高光不刺眼，而是奶油色的柔光
-   3. 中间调饱和度更高，颜色鲜亮但不扎眼
+   动画画面靠这四件事成立：
+   1. 暗部不是黑，是偏蓝紫的深色（阴影里有颜色）
+   2. 明暗交界清楚（S 曲线要陡）
+   3. 整体饱和度高（低饱和会立刻退回「写实摄影」）
+   4. 没有灰雾（雾会吃掉饱和度，是「远处发灰」的元凶）
    ══════════════════════════════════════════════════════════ */
 const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
-    uSaturation: { value: 1.22 },
-    uContrast: { value: 0.94 },      // <1：降低对比
-    uVignette: { value: 0.18 },      // 几乎不要暗角
+    uSaturation: { value: 1.18 },
+    uContrast: { value: 1.05 },
+    uVignette: { value: 0.10 },
     uTime: { value: 0 },
     uFlash: { value: 0 },
     uFlashColor: { value: new THREE.Color(0xffffff) },
@@ -40,11 +41,12 @@ const GRADE_SHADER = {
     uBoost: { value: 0 },
     uShake: { value: 0 },
     uAberration: { value: 0.0 },
-    uGrain: { value: 0.004 },        // 颗粒几乎去掉（治愈系画面是干净的）
-    // 阴影抬升：把黑提到柔和的暖灰蓝，这是治愈系最关键的一步
-    uLift: { value: new THREE.Color(0.085, 0.095, 0.135) },
-    uGain: { value: new THREE.Color(1.04, 1.015, 0.965) },  // 高光偏暖
-    uTint: { value: new THREE.Color(1.015, 1.0, 0.985) },   // 整体极轻的暖偏移
+    uGrain: { value: 0.002 },        // 动画画面是干净的，颗粒只为防色带
+    // 阴影抬升：抬到「深蓝紫」而不是「灰」。
+    // 抬升不足会死黑，抬太多会像蒙了一层灰膜。
+    uLift: { value: new THREE.Color(0.055, 0.060, 0.105) },
+    uGain: { value: new THREE.Color(1.035, 1.010, 0.975) },  // 高光偏暖
+    uTint: { value: new THREE.Color(1.0, 1.0, 1.0) },        // 不做整体偏移
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -104,11 +106,14 @@ const GRADE_SHADER = {
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSaturation);
 
-      // ── 3. 对比：温柔的 S 曲线，不是硬拐点 ──
+      // ── 3. 对比：动画要清楚的明暗分离 ──
+      // 用一条比 smoothstep 更陡的 S 曲线（三次方），
+      // 让「受光面」和「背光面」之间的过渡更短。
+      // 这是让画面从「摄影」变成「画」的最后一步。
       col = clamp(col, vec3(0.0), vec3(1.0));
-      vec3 s = col * col * (3.0 - 2.0 * col);           // smoothstep S
-      col = mix(col, s, 0.30);                           // 只用 30%，保持柔和
-      col = (col - 0.5) * uContrast + 0.5;               // uContrast < 1
+      vec3 s = smoothstep(0.16, 0.86, col);              // 收窄的 S
+      col = mix(col, s, 0.42);
+      col = (col - 0.5) * uContrast + 0.5;
 
       // ── 4. 暖偏移 ──
       col *= uTint * uGain;
@@ -186,9 +191,10 @@ export function createRenderer(canvas, width, height, quality = 'high') {
 }
 
 /* ══════════════════════════════════════════════════════════
-   Composer：Render → GTAO → Bloom → Grade → Output → SMAA
-   GTAO 让接触阴影（车与地面、树与草地之间）成立，
-   这是「有重量感」的关键，纯直射光永远做不出来。
+   Composer：Render → Bloom → Output → Grade → SMAA
+
+   卡通画面不要 Bloom 太重：光晕会把平涂色块糊成雾。
+   阈值调高、强度压低，只让太阳和灯真正发光。
    ══════════════════════════════════════════════════════════ */
 export function createComposer(renderer, scene, camera, width, height, quality = 'high') {
   const composer = new EffectComposer(renderer);
@@ -201,9 +207,9 @@ export function createComposer(renderer, scene, camera, width, height, quality =
   if (quality !== 'low') {
     bloom = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      quality === 'high' ? 0.20 : 0.14,
-      0.85,   // radius 大 → 光晕柔而散
-      0.88,   // 阈值高 → 只有真正亮的东西才发光
+      quality === 'high' ? 0.16 : 0.11,
+      0.62,   // radius 收紧：卡通的发光是「一圈硬光晕」，不是大片雾
+      0.92,   // 阈值高 → 只有真正亮的东西才发光
     );
     composer.addPass(bloom);
   }

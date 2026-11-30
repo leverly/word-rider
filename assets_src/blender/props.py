@@ -1,14 +1,21 @@
 """
-环境资产：树 / 岩石 / 路灯 / 护栏 / 里程牌，导出为独立 glb。
+环境资产：树 / 岩石 / 草丛 / 花 / 路灯 / 护栏 / 里程牌，导出为独立 glb。
 
-每件都做 LOD 意识：远处看的是剪影和色块，近处看的是树皮与叶簇。
-树用「树干放样 + 分枝 + 叶簇球」，比纯锥体自然；
-叶簇用 displacement 打碎，避免「绿色气球」感。
+造型方针：3D 动画（Pixar / Disney / Animal Crossing）那一套，
+不是写实植被。要点：
 
-产出（app/models/）：
-  tree_pine.glb     针叶（3 层冠，高 7.2m）
-  tree_broad.glb    阔叶（多主干，高 5.6m）
-  tree_small.glb    灌木 / 小树（高 1.9m）
+  1. 体块要厚。写实的「一片片薄叶子」在低多边形卡通里只会变成噪点，
+     所以树冠是一个整体融合的软体块，靠轮廓的起伏说话。
+  2. 形状要可读。远处一眼能分出「针叶 / 阔叶 / 灌木」三种剪影。
+  3. 面要少。几百面的圆润块体比几万面的薄叶更「动画」，
+     而且描边/阶梯光照在低模上才干净。
+
+产出（models/）：
+  tree_pine.glb     针叶（层叠裙边，高 7.2m）
+  tree_broad.glb    阔叶（云朵状冠，高 5.6m）
+  tree_small.glb    灌木（三团融合，高 1.4m）
+  grass_tuft.glb    草丛（0.4m，贴地）
+  flower.glb        小花（0.25m）
   rock_a.glb        岩石（0.9m）
   rock_b.glb        岩块（1.6m）
   lamp.glb          路灯（6.2m，灯头可换材质）
@@ -93,56 +100,43 @@ def trunk(name, base, height, r0, r1, bend=0.0, bark=None, segs=14, sides=12):
 def leaf_cluster(name, center, radius, mats, count=1, squash=0.80, seed=0,
                  leaf_count=None):
     """
-    叶簇：内部融合体（密实遮挡）+ 表面真实叶片几何。
-    只用一个打碎的球会变成碎纸片；只有叶片又会透光。
-    两者叠起来才有商业级树冠的层次与体积。
+    树冠团块：metaball 融合成一整块软体，再用低频 displacement 打起伏。
+
+    旧做法是「融合核心 + 几十片薄叶」。问题在卡通渲染下会放大：
+    薄叶在阶梯光照里几乎只有一面受光，全变成深色碎片，
+    远看像树上落了虫子。3D 动画的树冠是一整块有体积的云朵，
+    轮廓靠团块本身的起伏来破，不靠叶子。
+
+    leaf_count 保留在签名里只是为了不破坏调用点，现在不再生成叶片。
     """
     rnd = random.Random(seed)
 
-    # 1) 核心（低分辨率，只做遮挡）
     elems = []
     for i in range(max(1, count)):
-        off = Vector((rnd.uniform(-0.45, 0.45) * radius,
-                      rnd.uniform(-0.45, 0.45) * radius,
-                      rnd.uniform(-0.30, 0.30) * radius))
-        elems.append((center + off, radius * rnd.uniform(0.40, 0.56),
+        off = Vector((rnd.uniform(-0.42, 0.42) * radius,
+                      rnd.uniform(-0.42, 0.42) * radius,
+                      rnd.uniform(-0.26, 0.26) * radius))
+        elems.append((center + off, radius * rnd.uniform(0.62, 0.86),
                       (1.0, 1.0, squash)))
-    core = metaball_blob(f'{name}Core', elems, resolution=radius * 0.15, smooth_iter=1)
-    # 核心要「糙」，别像气球：中等强度 + 高频一起上
-    add_displace(core, noise_texture(f'{name}CoreN', 6.5 / max(radius, 0.1), 4, 0.55),
-                 radius * 0.17)
-    add_displace(core, noise_texture(f'{name}CoreN2', 22.0 / max(radius, 0.1), 3, 0.45),
-                 radius * 0.06)
-    apply_modifiers(core)
-    shade_smooth(core, 42)
-    assign(core, mats[-1])     # 用最深的一档，避免核心发亮
+    blob = metaball_blob(f'{name}Blob', elems,
+                         resolution=radius * 0.10, smooth_iter=1)
 
-    # 2) 表面叶片
-    if leaf_count is None:
-        leaf_count = max(24, int(radius * radius * 62))
-    parts = [core]
-    for i in range(leaf_count):
-        theta = 2 * math.pi * rnd.random()
-        phi = math.acos(2 * rnd.random() - 1)
-        dirv = Vector((math.sin(phi) * math.cos(theta),
-                       math.sin(phi) * math.sin(theta),
-                       math.cos(phi) * squash))
-        p = center + dirv * (radius * rnd.uniform(0.58, 0.92))
-        ln = radius * rnd.uniform(0.24, 0.42)
-        wd = ln * rnd.uniform(0.55, 0.90)
-        leaf = make_leaf(f'{name}L{i}', ln, wd)
-        out = dirv.normalized()
-        d = (out * 0.70 + Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1),
-                                  rnd.uniform(-0.35, 1.0)))).normalized()
-        orient_leaf(leaf, p, d, rnd.uniform(0, math.pi * 2))
-        assign(leaf, mats[i % len(mats)])
-        parts.append(leaf)
-
-    return join_objects(parts, name)
+    # 起伏：低频做大的鼓包（云的轮廓），高频只做很轻的表面不平整。
+    # 强度不能大，否则团块会碎成花椰菜。
+    add_displace(blob, noise_texture(f'{name}N1', 3.2 / max(radius, 0.1), 3, 0.5),
+                 radius * 0.20)
+    add_displace(blob, noise_texture(f'{name}N2', 11.0 / max(radius, 0.1), 2, 0.4),
+                 radius * 0.055)
+    apply_modifiers(blob)
+    # 平滑角拉高：卡通树冠要圆润，硬棱会显廉价
+    shade_smooth(blob, 62)
+    assign(blob, mats[0])
+    blob.name = name
+    return blob
 
 
 def make_leaf(name, length, width):
-    """一片叶子：椭圆叶身 + 中脉隆起 + 轻微卷曲"""
+    """一片叶子：椭圆叶身 + 中脉隆起 + 轻微卷曲（叶片模型内部使用）"""
     rings = []
     N = 6
     for i in range(N + 1):
@@ -187,35 +181,58 @@ def orient_leaf(ob, root, direction, spin=0.0):
 
 
 # ══════════════════════════════════════════════════════════════
+#  配色：卡通不是「深绿」，而是明度高、饱和度高的绿。
+#  写实树是 (0.05,0.18,0.08)，在 sRGB 里接近黑；
+#  动画里的树是 (0.16,0.55,0.22) 这种一眼看得出是绿的颜色。
+# ══════════════════════════════════════════════════════════════
+PINE_GREENS = [(0.145, 0.470, 0.255), (0.190, 0.560, 0.300), (0.110, 0.390, 0.215)]
+BROAD_GREENS = [(0.235, 0.620, 0.245), (0.310, 0.700, 0.280), (0.175, 0.510, 0.205)]
+BUSH_GREENS = [(0.260, 0.640, 0.255), (0.190, 0.520, 0.215)]
+BARK_COLOR = (0.360, 0.240, 0.150)
+
+
 def build_pine():
-    """针叶树：主干 + 3 层伞状冠（用多个团块堆出，不是圆锥）"""
+    """针叶树：细直主干 + 四层「裙边」冠。
+
+    裙边是卡通针叶树的标志：每层是一圈扁平的融合团块，
+    层与层之间留出缝隙能看到树干，剪影立刻和阔叶树分开。
+    """
     reset_scene()
-    bark = bark_mat()
-    leaf_a = pbr('PineLeafA', (0.052, 0.185, 0.082, 1), roughness=0.80, sheen=0.2)
-    leaf_b = pbr('PineLeafB', (0.072, 0.230, 0.106, 1), roughness=0.78, sheen=0.2)
-    leaf_c = pbr('PineLeafC', (0.038, 0.142, 0.062, 1), roughness=0.82, sheen=0.2)
+    bark = pbr('Bark', (*BARK_COLOR, 1), roughness=0.86)
+    leaves = [pbr(f'PineLeaf{i}', (*c, 1), roughness=0.80, sheen=0.2)
+              for i, c in enumerate(PINE_GREENS)]
 
     H = 7.2
-    parts = [trunk('pineTrunk', Vector((0, 0, 0)), H * 0.72, 0.19, 0.055,
-                   bend=0.06, bark=bark)]
+    parts = [trunk('pineTrunk', Vector((0, 0, 0)), H * 0.80, 0.20, 0.075,
+                   bend=0.03, bark=bark)]
 
-    # 三层冠：下层宽、上层窄
+    # 四层裙边：半径自下而上递减，层高间距固定
     layers = [
-        (H * 0.30, 1.92, 4, leaf_c, 0.72),
-        (H * 0.52, 1.55, 4, leaf_a, 0.66),
-        (H * 0.70, 1.16, 3, leaf_b, 0.62),
-        (H * 0.84, 0.72, 2, leaf_b, 0.55),
+        (H * 0.26, 2.05, 5, 0),
+        (H * 0.45, 1.80, 5, 1),
+        (H * 0.62, 1.42, 4, 2),
+        (H * 0.77, 1.00, 3, 1),
     ]
-    for li, (z, r, n, mat, sq) in enumerate(layers):
+    for li, (z, r, n, mi) in enumerate(layers):
         rnd = random.Random(100 + li)
+        # 中心一团兜住中间的空洞
+        parts.append(leaf_cluster(f'pineCore{li}', Vector((0, 0, z)),
+                                  r * 0.62, [leaves[mi]],
+                                  count=2, squash=0.62,
+                                  seed=200 + li * 10))
         for i in range(n):
-            ang = 2 * math.pi * i / n + rnd.uniform(-0.4, 0.4)
-            dist = r * rnd.uniform(0.30, 0.62)
-            c = Vector((math.cos(ang) * dist, math.sin(ang) * dist, z))
-            ob = leaf_cluster(f'pineLeaf{li}_{i}', c, r * rnd.uniform(0.52, 0.72),
-                              [mat], count=2, squash=sq, seed=200 + li * 10 + i,
-                              leaf_count=int(r * r * 34))
-            parts.append(ob)
+            ang = 2 * math.pi * i / n + rnd.uniform(-0.22, 0.22)
+            dist = r * rnd.uniform(0.62, 0.78)
+            c = Vector((math.cos(ang) * dist, math.sin(ang) * dist,
+                        z + rnd.uniform(-0.10, 0.10)))
+            parts.append(leaf_cluster(
+                f'pineLeaf{li}_{i}', c, r * rnd.uniform(0.46, 0.58),
+                [leaves[(mi + i) % 3]], count=1, squash=0.58,
+                seed=210 + li * 10 + i))
+
+    # 树尖：一个立着的小团，收住轮廓
+    parts.append(leaf_cluster('pineTip', Vector((0, 0, H * 0.92)),
+                              0.52, [leaves[1]], count=1, squash=0.90, seed=260))
 
     root = join_objects(parts, 'tree_pine')
     print(f'  pine tris: {tri_count():,}')
@@ -223,55 +240,46 @@ def build_pine():
 
 
 def build_broad():
-    """阔叶树：分叉主干 + 大叶簇"""
+    """阔叶树：短粗主干 + 分叉 + 一大团云朵状树冠。
+
+    3D 动画的阔叶树 = 一个偏扁的球体感树冠，
+    外轮廓由 5~7 个大小不一的团块叠出来，不是均匀球。
+    """
     reset_scene()
-    bark = bark_mat()
-    leaf_a = pbr('BroadLeafA', (0.086, 0.246, 0.086, 1), roughness=0.78, sheen=0.22)
-    leaf_b = pbr('BroadLeafB', (0.118, 0.300, 0.104, 1), roughness=0.76, sheen=0.22)
-    leaf_c = pbr('BroadLeafC', (0.056, 0.180, 0.062, 1), roughness=0.80, sheen=0.22)
+    bark = pbr('Bark', (*BARK_COLOR, 1), roughness=0.86)
+    leaves = [pbr(f'BroadLeaf{i}', (*c, 1), roughness=0.78, sheen=0.22)
+              for i, c in enumerate(BROAD_GREENS)]
 
-    H = 3.6
-    parts = [trunk('broadTrunk', Vector((0, 0, 0)), H * 0.62, 0.17, 0.085,
-                   bend=0.05, bark=bark)]
+    H = 5.6
+    parts = [trunk('broadTrunk', Vector((0, 0, 0)), H * 0.52, 0.26, 0.13,
+                   bend=0.04, bark=bark)]
 
-    # 三根主枝
+    # 两根粗短主枝，撑住树冠
     rnd = random.Random(77)
-    branch_ends = []
-    for i in range(3):
-        ang = math.radians(60 + i * 120 + rnd.uniform(-18, 18))
-        base = Vector((0, 0, H * 0.42 + i * 0.12))
-        end = base + Vector((math.cos(ang) * 1.28, math.sin(ang) * 1.28,
-                             H * 0.34 + rnd.uniform(-0.2, 0.3)))
-        # 分枝：用 trunk 的变体（倾斜的锥）
-        rings = []
-        N = 8
-        for j in range(N + 1):
-            t = j / N
-            p = base.lerp(end, t)
-            r = 0.095 * (1 - t * 0.72)
-            ring = []
-            for k in range(11):
-                a = 2 * math.pi * k / 11
-                ring.append(p + Vector((math.cos(a) * r, math.sin(a) * r,
-                                        math.sin(a) * r * 0.3)))
-            rings.append(ring)
-        br = loft(f'branch{i}', rings, close_caps=True)
-        shade_smooth(br, 50)
-        assign(br, bark)
-        parts.append(br)
-        branch_ends.append(end)
+    for i in range(2):
+        ang = math.radians(90 + i * 180 + rnd.uniform(-20, 20))
+        base = Vector((0, 0, H * 0.34))
+        end = base + Vector((math.cos(ang) * 0.85, math.sin(ang) * 0.85, H * 0.26))
+        br = tube(base, end, 0.115, 0.105, sections=10,
+                  name=f'branch{i}', mat=bark)
+        if br:
+            parts.append(br)
 
-    # 叶簇（沿枝端成团）
-    for i, end in enumerate(branch_ends):
-        for j, (dx, dy, dz, r) in enumerate([
-            (0, 0, 0.42, 1.15), (0.55, 0.30, 0.10, 0.88),
-            (-0.45, -0.40, 0.22, 0.92), (0.10, -0.55, 0.60, 0.80),
-        ]):
-            c = end + Vector((dx, dy, dz))
-            mat = [leaf_a, leaf_b, leaf_c][(i + j) % 3]
-            parts.append(leaf_cluster(f'bl{i}_{j}', c, r, [mat], count=3,
-                                  squash=0.78, seed=300 + i * 10 + j,
-                                  leaf_count=int(r * r * 46)))
+    # 树冠：7 个团块，中间大、四周小，整体压扁
+    CY = H * 0.66
+    crown = [
+        (0.00, 0.00, 0.00, 1.55, 1),
+        (1.05, 0.35, 0.10, 1.10, 0),
+        (-0.95, -0.30, 0.05, 1.15, 2),
+        (0.30, -1.00, -0.05, 1.00, 1),
+        (-0.25, 0.98, 0.08, 1.05, 0),
+        (0.55, 0.45, 0.62, 0.92, 2),
+        (-0.50, -0.15, 0.70, 0.88, 1),
+    ]
+    for i, (dx, dy, dz, r, mi) in enumerate(crown):
+        parts.append(leaf_cluster(
+            f'crown{i}', Vector((dx, dy, CY + dz)), r,
+            [leaves[mi]], count=2, squash=0.78, seed=300 + i * 7))
 
     root = join_objects(parts, 'tree_broad')
     print(f'  broad tris: {tri_count():,}')
@@ -279,30 +287,116 @@ def build_broad():
 
 
 def build_bush():
+    """灌木：三团融合的低矮块，压在草上"""
     reset_scene()
-    leaf = pbr('BushLeaf', (0.098, 0.262, 0.094, 1), roughness=0.80, sheen=0.24)
-    leaf2 = pbr('BushLeaf2', (0.066, 0.196, 0.072, 1), roughness=0.82, sheen=0.24)
+    leaves = [pbr(f'BushLeaf{i}', (*c, 1), roughness=0.80, sheen=0.24)
+              for i, c in enumerate(BUSH_GREENS)]
     parts = []
-    for i, (c, r) in enumerate([
-        ((0, 0, 0.58), 0.62), ((0.52, 0.24, 0.44), 0.46),
-        ((-0.46, -0.20, 0.42), 0.44), ((0.10, -0.50, 0.40), 0.40),
-        ((-0.10, 0.48, 0.46), 0.42),
+    for i, (c, r, mi) in enumerate([
+        ((0.00, 0.00, 0.50), 0.56, 0),
+        ((0.50, 0.22, 0.40), 0.42, 1),
+        ((-0.44, -0.18, 0.38), 0.40, 0),
     ]):
         parts.append(leaf_cluster(f'bush{i}', Vector(c), r,
-                                  [leaf if i % 2 == 0 else leaf2],
-                                  count=2, squash=0.82, seed=400 + i,
-                                  leaf_count=int(r * r * 60)))
+                                  [leaves[mi]], count=2, squash=0.72,
+                                  seed=400 + i))
     root = join_objects(parts, 'tree_small')
     print(f'  bush tris: {tri_count():,}')
     export_glb(os.path.join(OUT_DIR, 'tree_small.glb'), [root])
 
 
+def build_grass():
+    """草丛：几片厚实的弯叶片。
+
+    注意这是「厚叶」不是「薄面片」——薄面片在卡通光照里
+    会整片变成暗色，而厚叶有正反两侧的明暗差，才有体积。
+    """
+    reset_scene()
+    mat = pbr('GrassBlade', (0.300, 0.640, 0.230, 1), roughness=0.82, sheen=0.3)
+    parts = []
+    rnd = random.Random(900)
+    for i in range(7):
+        ang = 2 * math.pi * i / 7 + rnd.uniform(-0.35, 0.35)
+        h = 0.30 + rnd.uniform(0, 0.22)
+        lean = 0.12 + rnd.uniform(0, 0.10)
+        # 一片叶：沿弧线放样，截面是扁椭圆（厚 2cm）
+        rings = []
+        N = 6
+        for j in range(N + 1):
+            t = j / N
+            z = h * t
+            # 向一侧弯
+            ox = math.cos(ang) * lean * (t ** 1.7)
+            oy = math.sin(ang) * lean * (t ** 1.7)
+            w = 0.045 * (1 - t * 0.80)
+            th = 0.018 * (1 - t * 0.60)
+            ring = []
+            for k in range(6):
+                a = 2 * math.pi * k / 6
+                # 截面沿「垂直于弯曲方向」展开
+                px = -math.sin(ang) * math.cos(a) * w
+                py = math.cos(ang) * math.cos(a) * w
+                pz = math.sin(a) * th
+                ring.append(Vector((ox + px, oy + py, z + pz)))
+            rings.append(ring)
+        blade = loft(f'blade{i}', rings, close_caps=True)
+        shade_smooth(blade, 55)
+        assign(blade, mat)
+        parts.append(blade)
+
+    root = join_objects(parts, 'grass_tuft')
+    print(f'  grass tris: {tri_count():,}')
+    export_glb(os.path.join(OUT_DIR, 'grass_tuft.glb'), [root])
+
+
+def build_flower():
+    """小花：五瓣 + 黄心 + 细茎，卡通点景"""
+    reset_scene()
+    petal = pbr('FlowerPetal', (0.980, 0.520, 0.640, 1), roughness=0.72)
+    heart = pbr('FlowerHeart', (0.990, 0.820, 0.260, 1), roughness=0.68)
+    stem = pbr('FlowerStem', (0.280, 0.600, 0.230, 1), roughness=0.84)
+    parts = []
+
+    # 茎
+    st = tube(Vector((0, 0, 0)), Vector((0, 0, 0.24)), 0.010, sections=6,
+              name='stem', mat=stem)
+    if st:
+        parts.append(st)
+
+    # 花瓣：五片压扁的椭球，绕中心排一圈
+    for i in range(5):
+        ang = 2 * math.pi * i / 5
+        c = Vector((math.cos(ang) * 0.045, math.sin(ang) * 0.045, 0.255))
+        p = sphere(f'petal{i}', c, 0.042, seg=12, rings=8,
+                   scale=(1.0, 1.0, 0.42))
+        shade_smooth(p, 60)
+        assign(p, petal)
+        parts.append(p)
+
+    # 花心
+    h = sphere('heart', Vector((0, 0, 0.268)), 0.026, seg=12, rings=8,
+               scale=(1, 1, 0.62))
+    shade_smooth(h, 60)
+    assign(h, heart)
+    parts.append(h)
+
+    root = join_objects(parts, 'flower')
+    print(f'  flower tris: {tri_count():,}')
+    export_glb(os.path.join(OUT_DIR, 'flower.glb'), [root])
+
+
 # ══════════════════════════════════════════════════════════════
 def build_rocks():
-    """岩石：metaball 团 + 强烈 displacement（形成棱面感）+ Voronoi 打碎"""
+    """岩石：融合团块 + 面片化的棱面。
+
+    卡通岩石的要点是「块面清楚」：用 Decimate 把平滑的团块
+    打回低多边形，每个面就是一块色块，这是动画里石头的样子。
+    写实的那种细碎噪声在这里只会变成脏点。
+    """
     for tag, (n, scale, seed) in {'a': (2, 0.55, 501), 'b': (3, 1.05, 502)}.items():
         reset_scene()
-        mat = pbr('Rock', (0.400, 0.392, 0.372, 1), roughness=0.86)
+        # 偏冷的灰，不是中性灰：中性灰在暖光下会显得脏
+        mat = pbr('Rock', (0.470, 0.490, 0.520, 1), roughness=0.88)
         rnd = random.Random(seed)
         elems = []
         for i in range(n + 1):
@@ -310,16 +404,24 @@ def build_rocks():
                           rnd.uniform(-0.2, 0.35))) * scale
             elems.append((off, scale * rnd.uniform(0.72, 1.05),
                           (rnd.uniform(0.9, 1.3), rnd.uniform(0.9, 1.3), 0.72)))
-        ob = metaball_blob(f'rock_{tag}', elems, resolution=scale * 0.075, smooth_iter=1)
+        ob = metaball_blob(f'rock_{tag}', elems, resolution=scale * 0.06,
+                           smooth_iter=1)
 
-        # 强 displacement：岩面的断裂与起伏
-        add_displace(ob, noise_texture(f'RockBig_{tag}', 4.0 / scale, 5, 0.55), scale * 0.30)
-        add_displace(ob, noise_texture(f'RockMid_{tag}', 13.0 / scale, 4, 0.45), scale * 0.10)
-        add_displace(ob, voronoi_texture(f'RockCrack_{tag}', 9.0 / scale), scale * 0.045)
+        # 低频起伏做出大块面
+        add_displace(ob, noise_texture(f'RockBig_{tag}', 2.6 / scale, 3, 0.5),
+                     scale * 0.26)
         apply_modifiers(ob)
-        shade_smooth(ob, 34)   # 低平滑角 → 保留岩棱
 
-        # 压平底部
+        # Decimate：这一步才是卡通感的关键——把平滑曲面削成棱面
+        dec = ob.modifiers.new('Decimate', 'DECIMATE')
+        dec.decimate_type = 'COLLAPSE'
+        dec.ratio = 0.10 if tag == 'a' else 0.07
+        apply_modifiers(ob)
+        # 平面着色（不平滑）→ 每个三角面一块色
+        for p in ob.data.polygons:
+            p.use_smooth = False
+
+        # 压平底部，坐在地上
         bm = bmesh.new()
         bm.from_mesh(ob.data)
         for v in bm.verts:
@@ -329,7 +431,7 @@ def build_rocks():
         bm.free()
         ob.data.update()
 
-        assign(ob, mat)
+        assign(ob, mat, smooth=False)
         ob.name = f'rock_{tag}'
         print(f'  rock_{tag} tris: {tri_count():,}')
         export_glb(os.path.join(OUT_DIR, f'rock_{tag}.glb'), [ob])
@@ -601,34 +703,41 @@ def build_windmill():
 
 
 def build_mountain():
-    """远山：真实的脊线，不是圆锥。用位移做出沟壑与雪线"""
-    reset_scene()
-    rock = pbr('MtnRock', (0.200, 0.225, 0.270, 1), roughness=0.90)
-    snow = pbr('MtnSnow', (0.700, 0.745, 0.800, 1), roughness=0.72, sheen=0.15)
+    """远山：低多边形棱面山 + 平涂雪帽。
 
-    # 山体：一个高瘦的隆起
-    bpy.ops.mesh.primitive_cone_add(vertices=18, radius1=58, radius2=2,
+    动画里的远山不是「起伏的地形」，是几个大三角面拼出来的剪影。
+    所以这里刻意用低面数 + 平面着色，让每座山只有几块明暗。
+    """
+    reset_scene()
+    rock = pbr('MtnRock', (0.330, 0.430, 0.560, 1), roughness=0.92)
+    snow = pbr('MtnSnow', (0.930, 0.955, 0.985, 1), roughness=0.76)
+
+    bpy.ops.mesh.primitive_cone_add(vertices=9, radius1=58, radius2=0,
                                    depth=112, location=(0, 0, 56))
     mtn = bpy.context.active_object
     mtn.name = 'mountain'
 
-    # 细分 + 位移 → 山脊沟壑
-    add_subsurf(mtn, 3)
+    # 少量细分 + 大尺度位移：做出不对称的山脊，而不是正圆锥
+    add_subsurf(mtn, 2)
     apply_modifiers(mtn)
-    add_displace(mtn, noise_texture('MtnRidge', 0.055, 6, 0.55), 17.0)
-    add_displace(mtn, noise_texture('MtnGully', 0.16, 5, 0.45), 6.5)
-    add_displace(mtn, noise_texture('MtnDetail', 0.55, 4, 0.35), 2.2)
+    add_displace(mtn, noise_texture('MtnRidge', 0.045, 2, 0.55), 21.0)
     apply_modifiers(mtn)
-    shade_smooth(mtn, 40)
 
-    # 材质：按高度分雪线（用顶点色 → 两材质按 Z 切换）
-    assign(mtn, rock)
+    # 削面：远山只需要剪影，低模反而更「动画」
+    dec = mtn.modifiers.new('Decimate', 'DECIMATE')
+    dec.decimate_type = 'COLLAPSE'
+    dec.ratio = 0.16
+    apply_modifiers(mtn)
+    for p in mtn.data.polygons:
+        p.use_smooth = False
+
+    # 材质：按高度分雪线
+    assign(mtn, rock, smooth=False)
     idx_snow = add_material_slot(mtn, snow)
     for p in mtn.data.polygons:
         c = p.center
-        # 雪线：高于 72m 且面朝上
-        if c.z > 66 + 8 * math.sin(c.x * 0.05) * math.cos(c.y * 0.04):
-            if p.normal.z > 0.12:
+        if c.z > 62 + 9 * math.sin(c.x * 0.05) * math.cos(c.y * 0.04):
+            if p.normal.z > 0.10:
                 p.material_index = idx_snow
 
     print(f'  mountain tris: {tri_count():,}')
@@ -637,9 +746,9 @@ def build_mountain():
 
 if __name__ == '__main__':
     os.makedirs(OUT_DIR, exist_ok=True)
-    for fn in (build_pine, build_broad, build_bush, build_rocks, build_lamp,
-               build_guardrail, build_bollard, build_signpost,
-               build_windmill, build_mountain):
+    for fn in (build_pine, build_broad, build_bush, build_grass, build_flower,
+               build_rocks, build_lamp, build_guardrail, build_bollard,
+               build_signpost, build_windmill, build_mountain):
         print(f'▶ {fn.__name__}')
         fn()
     print('\n完成')

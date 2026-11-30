@@ -8,6 +8,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { loadModel } from './assets.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { toonMaterial, outlineMaterial, outlineColorFor } from './toon.js';
+import { terrainHeight } from './road-pbr.js';
 
 const ROAD_LEN = 1600;
 const Z_FAR = -ROAD_LEN * 0.75;
@@ -47,11 +49,19 @@ async function toInstancedSource(url) {
 
 /**
  * 把多材质模型合并成「按材质分组」的实例化集合。
- * 一颗树有树皮 + 3 种叶子 = 4 组，每组一个 InstancedMesh，
+ * 一颗树有树皮 + 树冠 = 2 组，每组一个 InstancedMesh，
  * 同一棵树的所有 instance 站在同一位置。
  */
 async function buildInstancedSet(url, placements, opts = {}) {
-  const { castShadow = true, receiveShadow = true, textureOverride = null } = opts;
+  const {
+    castShadow = true, receiveShadow = true,
+    outline = 0,            // 描边宽度（0 = 不描边）
+    flat = false,           // 面法线（块面感）
+    rim = 0.13,             // 边缘光强度
+    snapGround = true,      // 是否贴合地形起伏
+  } = opts;
+  const { roadHalf } = CONFIG;
+
   const meshes = await toInstancedSource(url);
   const group = new THREE.Group();
 
@@ -63,33 +73,59 @@ async function buildInstancedSet(url, placements, opts = {}) {
     byMat.get(key).geos.push(geo);
   }
 
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const axisY = new THREE.Vector3(0, 1, 0);
+
   for (const [key, { mat, geos }] of byMat) {
     const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
     if (!merged) continue;
-    const material = textureOverride || mat;
-    if (material) {
-      material.side = THREE.FrontSide;
-      if (material.envMapIntensity !== undefined) material.envMapIntensity = 1.0;
-    }
+
+    // 照片 PBR → 卡通平涂。贴图一律丢掉：
+    // 卡通用的是「一块颜色」，照片纹理的细碎噪声正是「脏」的来源。
+    const color = mat?.color ? mat.color.clone() : new THREE.Color(0xffffff);
+    const material = toonMaterial(color.getHex(), {
+      fog: true,
+      flat,
+      name: mat?.name || key,
+      rim,
+    });
+
     const im = new THREE.InstancedMesh(merged, material, placements.length);
     im.castShadow = castShadow;
     im.receiveShadow = receiveShadow;
     im.frustumCulled = true;
 
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const pos = new THREE.Vector3();
-    const scl = new THREE.Vector3();
     placements.forEach((p, i) => {
-      pos.set(p.x, p.y || 0, p.z);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot || 0);
-      const s = p.scale || 1;
-      scl.set(s * (p.sx || 1), s * (p.sy || 1), s);
+      // 贴地：地面有缓坡，景物必须采样同一套高度函数，
+      // 否则远处的树会悬空或半截埋进土里。
+      const gy = snapGround ? terrainHeight(p.x, p.z, roadHalf) : 0;
+      pos.set(p.x, (p.y || 0) + gy, p.z);
+      q.setFromAxisAngle(axisY, p.rot || 0);
+      const sc = p.scale || 1;
+      scl.set(sc * (p.sx || 1), sc * (p.sy || 1), sc);
       m.compose(pos, q, scl);
       im.setMatrixAt(i, m);
     });
     im.instanceMatrix.needsUpdate = true;
     group.add(im);
+
+    // ── 描边：同一份几何 + 同一批矩阵，换成背面外扩材质 ──
+    // 这是卡通渲染的招牌。不加描边，平涂颜色会糊在一起没有形状。
+    if (outline > 0) {
+      const om = new THREE.InstancedMesh(
+        merged, outlineMaterial(outline, outlineColorFor(color.getHex())),
+        placements.length,
+      );
+      om.instanceMatrix = im.instanceMatrix;   // 共享实例矩阵，零额外内存
+      om.castShadow = false;
+      om.receiveShadow = false;
+      om.frustumCulled = true;
+      om.renderOrder = -1;
+      group.add(om);
+    }
   }
 
   return group;
@@ -114,8 +150,9 @@ export async function buildScenery(scene, weather) {
      树木分布
      ══════════════════════════════════════════════════════ */
   const pineP = [], broadP = [], bushP = [], rockP = [], rockBigP = [];
+  const grassP = [], flowerP = [];
 
-  // 沿路 1600 米，每 9m 一组 → 约 178 组
+  // 沿路 1600 米，每 5m 一组 → 约 320 组
   const SPACING = 5.0;
   const groups = Math.floor(ROAD_LEN / SPACING);
   for (let gi = 0; gi < groups; gi++) {
@@ -167,6 +204,29 @@ export async function buildScenery(scene, weather) {
         });
       }
 
+      // 草丛：路肩外侧密集铺一层，是「草地不是贴图」的关键。
+      // 每格 3~5 丛，贴近地面。
+      const nGrass = 3 + Math.floor(rnd() * 3);
+      for (let k = 0; k < nGrass; k++) {
+        grassP.push({
+          x: side * (roadHalf + 1.2 + rnd() * 16),
+          z: z + (rnd() - 0.5) * SPACING,
+          scale: 0.70 + rnd() * 0.85,
+          rot: rnd() * Math.PI * 2,
+          sx: 0.9 + rnd() * 0.4,
+        });
+      }
+
+      // 花：白天的彩色点缀，稀疏
+      if (rnd() < 0.34) {
+        flowerP.push({
+          x: side * (roadHalf + 1.4 + rnd() * 14),
+          z: z + (rnd() - 0.5) * SPACING,
+          scale: 0.8 + rnd() * 0.7,
+          rot: rnd() * Math.PI * 2,
+        });
+      }
+
       // 岩石：少量，主要在中远景
       if (rnd() < 0.24) {
         (rnd() < 0.7 ? rockP : rockBigP).push({
@@ -191,7 +251,8 @@ export async function buildScenery(scene, weather) {
   const sceneryGroup = new THREE.Group();
   root.add(sceneryGroup);
 
-  // 分组：近处树带阴影，远处树只投影自身（不 cast，省 shadow pass）
+  // 分组：近处树带阴影与描边，远处树两者都省。
+  // 描边在远处会退化成噪点（线宽小于一个像素），必须关掉。
   const NEAR_Z = -120;
   const nearPine = pineP.filter(p => p.z > NEAR_Z);
   const farPine = pineP.filter(p => p.z <= NEAR_Z);
@@ -199,13 +260,29 @@ export async function buildScenery(scene, weather) {
   const farBroad = broadP.filter(p => p.z <= NEAR_Z);
 
   const sets = await Promise.all([
-    buildInstancedSet('models/tree_pine.glb', farPine, { castShadow: false }),
-    buildInstancedSet('models/tree_broad.glb', farBroad, { castShadow: false }),
-    buildInstancedSet('models/tree_pine.glb', nearPine, { castShadow: true }),
-    buildInstancedSet('models/tree_broad.glb', nearBroad, { castShadow: true }),
-    buildInstancedSet('models/tree_small.glb', bushP, { castShadow: false }),
-    buildInstancedSet('models/rock_a.glb', rockP),
-    buildInstancedSet('models/rock_b.glb', rockBigP),
+    buildInstancedSet('models/tree_pine.glb', farPine, { castShadow: false, rim: 0.10 }),
+    buildInstancedSet('models/tree_broad.glb', farBroad, { castShadow: false, rim: 0.10 }),
+    buildInstancedSet('models/tree_pine.glb', nearPine, {
+      castShadow: true, outline: 0.030, rim: 0.16,
+    }),
+    buildInstancedSet('models/tree_broad.glb', nearBroad, {
+      castShadow: true, outline: 0.030, rim: 0.16,
+    }),
+    buildInstancedSet('models/tree_small.glb', bushP, {
+      castShadow: false, outline: 0.022, rim: 0.14,
+    }),
+    buildInstancedSet('models/grass_tuft.glb', grassP, {
+      castShadow: false, receiveShadow: false, rim: 0.10,
+    }),
+    buildInstancedSet('models/flower.glb', flowerP, {
+      castShadow: false, receiveShadow: false, rim: 0.10,
+    }),
+    buildInstancedSet('models/rock_a.glb', rockP, {
+      outline: 0.024, flat: true, rim: 0.12,
+    }),
+    buildInstancedSet('models/rock_b.glb', rockBigP, {
+      outline: 0.024, flat: true, rim: 0.12,
+    }),
   ]);
   for (const s of sets) {
     if (s) sceneryGroup.add(s);
@@ -227,7 +304,10 @@ export async function buildScenery(scene, weather) {
       scale: 1.0,
     });
   }
-  const lampGroup = await buildInstancedSet('models/lamp.glb', lampP);
+  // 路灯立在路肩上（水平段），不要贴地形起伏
+  const lampGroup = await buildInstancedSet('models/lamp.glb', lampP, {
+    snapGround: false,
+  });
   root.add(lampGroup);
 
   // 灯发光面：单独找出来，夜间点亮
@@ -251,7 +331,7 @@ export async function buildScenery(scene, weather) {
     });
   }
   const guardGroup = await buildInstancedSet('models/guardrail.glb', guardP, {
-    castShadow: false,
+    castShadow: false, snapGround: false,
   });
   root.add(guardGroup);
 
@@ -263,7 +343,7 @@ export async function buildScenery(scene, weather) {
     bollardP.push({ x: roadHalf + 1.5, z: z - 8 });
   }
   const bollardGroup = await buildInstancedSet('models/bollard.glb', bollardP, {
-    castShadow: false,
+    castShadow: false, snapGround: false,
   });
   root.add(bollardGroup);
 
@@ -273,7 +353,7 @@ export async function buildScenery(scene, weather) {
     signP.push({ x: -(roadHalf + 4.5), z: 20 - i * 220, rot: Math.PI / 2 });
   }
   const signGroup = await buildInstancedSet('models/signpost.glb', signP, {
-    castShadow: false,
+    castShadow: false, snapGround: false,
   });
   root.add(signGroup);
 
@@ -284,9 +364,10 @@ export async function buildScenery(scene, weather) {
   const mtnDefs = [
     // 远山必须又远又矮（山脚在地平线附近），否则会像贴在天上的纸片
     // 三层山：越近越大越暗，形成两侧向中间收拢的「峡谷感」
-    { z: -1500, xs: [-1600, 1600], n: 10, scale: [2.2, 3.2], y: -150, tint: 0x8aa4c2 },
-    { z: -1050, xs: [-1200, 1250], n: 8, scale: [1.7, 2.5], y: -128, tint: 0x6d88a8 },
-    { z: -700, xs: [-900, 950], n: 6, scale: [1.25, 1.85], y: -100, tint: 0x546f90 },
+    // tint 是「空气透视」的目标色：越远越接近天空色，这是深度的来源
+    { z: -1500, xs: [-1600, 1600], n: 10, scale: [2.2, 3.2], y: -150, tint: 0xa8c4dc, mix: 0.72 },
+    { z: -1050, xs: [-1200, 1250], n: 8, scale: [1.7, 2.5], y: -128, tint: 0x8fb0cc, mix: 0.62 },
+    { z: -700, xs: [-900, 950], n: 6, scale: [1.25, 1.85], y: -100, tint: 0x7a9cbc, mix: 0.50 },
   ];
 
   for (const def of mtnDefs) {
@@ -303,17 +384,15 @@ export async function buildScenery(scene, weather) {
       });
     }
     const g = await buildInstancedSet('models/mountain.glb', placements, {
-      castShadow: false, receiveShadow: false,
+      castShadow: false, receiveShadow: false, flat: true, rim: 0,
+      snapGround: false,
     });
-    // 空气透视：远的更亮更蓝
+    // 空气透视：整座山向天空色混合。
+    // 注意不能用 envMapIntensity / roughness —— 那是 PBR 参数，
+    // 卡通材质上完全不生效（之前这里就是白写的）。
     g.traverse(o => {
       if (!o.isInstancedMesh) return;
-      o.material = o.material.clone();
-      o.material.color.lerp(new THREE.Color(def.tint), 0.78);
-      o.material.envMapIntensity = 0.25;
-      o.material.roughness = 0.97;
-      o.material.metalness = 0.0;
-      o.material.fog = true;
+      o.material.color.lerp(new THREE.Color(def.tint), def.mix);
     });
     root.add(g);
     mountainLayers.push(g);
@@ -327,7 +406,7 @@ export async function buildScenery(scene, weather) {
     { x: 980, z: -1150, scale: 0.95, rot: 0.2 },
   ];
   const windGroup = await buildInstancedSet('models/windmill.glb', windP, {
-    castShadow: false, receiveShadow: false,
+    castShadow: false, receiveShadow: false, snapGround: false,
   });
   root.add(windGroup);
 

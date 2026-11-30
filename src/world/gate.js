@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { roundBox, makeCanvasTexture, rrPath, starPath, FONT_NUM, FONT_CN } from './materials.js';
+import { toonMaterial } from './toon.js';
 
 const STEEL = 0x2c3442;
 
@@ -270,11 +271,9 @@ export class OptionBoard {
     const BW = 3.5;
     const BH = BW * (232 / 640);
 
-    // 金属框（背板）
+    // 背板：暖棕（不是灰钢）。卡通场景里所有「金属」都该是有色的。
     this.back = roundBox(BW * 1.02, BH * 1.06, 0.10, 0.06,
-                         new THREE.MeshStandardMaterial({
-                           color: STEEL, roughness: 0.38, metalness: 0.85,
-                         }));
+                         toonMaterial(0x8a6a44, { fog: true, rim: 0.16 }));
     this.back.position.z = -0.06;
     this.back.castShadow = true;
     this.group.add(this.back);
@@ -354,19 +353,15 @@ export class OptionBoard {
 /* ══════════════════════════════════════════════════════════
    门架：钢桁架结构
    ══════════════════════════════════════════════════════════ */
-// 治愈系的赛架是「奶油白 + 马卡龙」，不是工业黑钢
-const gateMat = new THREE.MeshStandardMaterial({
-  color: 0xf4f0e6, roughness: 0.72, metalness: 0.06,
-});
-// 马卡龙描边色（四条车道对应四色）
-const LANE_PASTEL = [0xffb3b3, 0xffe0a3, 0xa8e6c4, 0xa8d8f0];
-const gateAccentMat = new THREE.MeshStandardMaterial({
-  color: 0xe8e2d4, roughness: 0.74, metalness: 0.04,
-});
+// 动画里的赛架是「明快的糖果色」，不是奶油白也不是工业黑钢。
+// 之前的米色 (0xf2e4c8) 在饱和的草地旁边会显得「旧」，
+// 换成偏暖的奶白 + 更鲜明的马卡龙。
+const gateMat = toonMaterial(0xfdf6ea, { fog: true, rim: 0.18 });
+// 马卡龙（四条车道对应四色），饱和度比之前高一档
+const LANE_PASTEL = [0xff9aa8, 0xffd166, 0x6ee7b7, 0x7dd3fc];
+const gateAccentMat = toonMaterial(0xe6d6bc, { fog: true, rim: 0.14 });
 // 立柱上的彩色环：用四条车道的马卡龙色，成为「路标」而不是反光条
-const gateRingMats = LANE_PASTEL.map(c => new THREE.MeshStandardMaterial({
-  color: c, roughness: 0.58, metalness: 0.0,
-}));
+const gateRingMats = LANE_PASTEL.map(c => toonMaterial(c, { fog: true, rim: 0.16 }));
 
 export class Gate {
   constructor() {

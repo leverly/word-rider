@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { loadModel, findNode, indexMaterials, recolor, setEmissive } from './assets.js';
 import { PALETTES, BIKE_MATERIAL_MAP, SCOOTER_MATERIAL_MAP } from './weather-themes.js';
+import { toonifyObject, addOutline, outlineColorFor, OUTLINE_COLOR } from './toon.js';
 
 /* 骑手在座垫上的高度（与 Blender 里 SADDLE_Z 对齐） */
 const RIDER_LIFT = 0.0;
@@ -19,6 +20,16 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
 
   const group = new THREE.Group();
   group.name = `vehicle_${kind}`;
+
+  // 模型坐标系与世界前进方向差 180°：
+  // Blender 里是「-Y 前进」，导出 glTF 后变成「+Z 前进」（wheelFront.z = +0.545、
+  // pelican beak.z = +0.22 都指向 +Z）。而世界的前进方向是 -Z ——
+  // 道路、门架、车灯、氮气全都按 -Z 建。所以车 + 骑手必须整体转 180°，
+  // 否则就是车头朝后、倒着骑。
+  // 只翻 rig，不翻 group：group 上挂着压弯（rotation.z）和车灯/尾焰。
+  const rig = new THREE.Group();
+  rig.name = 'rig';
+  rig.rotation.y = Math.PI;
 
   // ── 接触阴影：车下的柔和暗影（AO 贴花）
   // 没有它，车会像贴纸一样浮在路面上。
@@ -48,6 +59,10 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
   contactShadow.renderOrder = 2;
   group.add(contactShadow);
 
+  // rig 里装「朝向正确」的车与骑手；group 保持不转，
+  // 这样压弯/偏航的旋转轴还是世界的 Z/Y。
+  group.add(rig);
+
   // ── 载具 ─────────────────────────────────────────────
   const vehicle = vehicleGltf.scene.clone(true);
   vehicle.traverse(o => {
@@ -63,7 +78,7 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
       }
     }
   });
-  group.add(vehicle);
+  rig.add(vehicle);
 
   const nodes = {
     wheelRear: findNode(vehicle, 'wheelRear'),
@@ -102,7 +117,7 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
     rider.position.set(0, -0.015, 0);
     rider.rotation.x = -0.03;
   }
-  group.add(rider);
+  rig.add(rider);
 
   // 车灯透镜材质：模型里带 emissiveStrength 1.4，白天必须关掉，
   // 否则车前一直挂着一颗白点。
@@ -114,6 +129,11 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
       if (m && /LampLens/i.test(m.name || '')) lampMats.push(m);
     }
   });
+
+  // 卡通化：PBR 材质换成阶梯着色（在两者都拿到了之后做）。
+  // 骑手和车是画面主体，边缘光给足——这是它们从背景里「跳出来」的关键。
+  toonifyObject(vehicle, { keepMap: false, rim: 0.20 });
+  toonifyObject(rider, { keepMap: false, rim: 0.20 });
 
   const rnodes = {
     body: findNode(rider, 'body'),
@@ -161,6 +181,24 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
   }
   applyPalette(pal);
 
+  // 描边宽度按真实尺度：单车 1.1m 高，0.010 正好是「动画线条」的粗细。
+  // 描边色取本体色压暗（同色系），比统一黑更干净——
+  // 纯黑描边会让白色鹈鹕显得脏。
+  // 必须先把所有 mesh 收集到数组再逐个处理，
+  // 否则 traverse 会遍历到刚加进去的描边网格，导致重复套娃。
+  const collect = (rootNode) => {
+    const list = [];
+    rootNode.traverse((o) => { if (o.isMesh && !o.userData.isOutline) list.push(o); });
+    return list;
+  };
+  const outlineOf = (m, w) => {
+    const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+    const col = mat?.color ? outlineColorFor(mat.color.getHex()) : OUTLINE_COLOR;
+    addOutline(m, w, col);
+  };
+  for (const m of collect(vehicle)) outlineOf(m, 0.010);
+  for (const m of collect(rider)) outlineOf(m, 0.009);
+
   /* ══════════════════════════════════════════════════════
      动画状态
      ══════════════════════════════════════════════════════ */
@@ -203,8 +241,10 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
     const sp = Math.max(0, Math.min(1.2, speedRatio));
 
     /* ── 车轮：按真实速度转（半径已知，滚动不打滑） ──── */
+    // 符号：模型在 rig 里被绕 Y 转了 180°，局部 +X 轴映射到世界 -X，
+    // 所以绕局部 X 的角速度要反号，车轮才是「朝 -Z 往前滚」。
     const wheelOmega = speed / R_WHEEL;
-    state.wheelAngle = (state.wheelAngle - wheelOmega * dt);
+    state.wheelAngle = (state.wheelAngle + wheelOmega * dt);
     if (nodes.wheelRear) nodes.wheelRear.rotation.x = state.wheelAngle;
     if (nodes.wheelFront) nodes.wheelFront.rotation.x = state.wheelAngle;
 
@@ -218,9 +258,11 @@ export async function buildVehicle(kind = 'bike', paletteId = null) {
     state.leanSmooth += (lean - state.leanSmooth) * Math.min(1, dt * 9);
     // 只压弯（绕车身纵轴），不做偏航。
     // 绕 Y 轴转会让整车横过来，看起来像漂移甩尾而不是骑自行车。
-    group.rotation.z = state.leanSmooth;
+    // 符号：骑手朝 -Z 看，所以世界 +X 是「他的左边」；向右换道（+X）
+    // 要向左倾，即 rotation.z 取负。
+    group.rotation.z = -state.leanSmooth;
     // 极轻微的车头跟随（真实转向是把手的微调，不是整车偏航）
-    group.rotation.y = state.leanSmooth * 0.12;
+    group.rotation.y = -state.leanSmooth * 0.12;
 
     /* ══ 骑手 ══════════════════════════════════════════ */
     const b = rest.body;

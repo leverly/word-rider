@@ -196,6 +196,234 @@ export function createSnow(count = 1600) {
 }
 
 /* ══════════════════════════════════════════════════════════
+   卡通天空
+   HDRI 照片天空是「写实感」的最大来源：真实云层的细节
+   和场景里平涂的色块完全不是一个语汇。
+
+   3D 动画的天空不是「渐变」，是几条色带：
+   天顶深、中空饱和、接近地平线时向暖白过渡。
+   过渡要窄（几度的范围），才有「画出来的」感觉。
+   ══════════════════════════════════════════════════════════ */
+export function createToonSky() {
+  // 半径要大：小于远裁剪面且不跟随相机时，边缘会露出球形轮廓
+  const geo = new THREE.SphereGeometry(1200, 40, 24);
+  const uniforms = {
+    uTop: { value: new THREE.Color(0x2f7fd0) },
+    uMid: { value: new THREE.Color(0x7fc4f0) },
+    uBottom: { value: new THREE.Color(0xd4ecf8) },
+    uHorizon: { value: new THREE.Color(0xf6f0e2) },
+    uSunDir: { value: new THREE.Vector3(-0.5, 0.62, 0.6).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff4c0) },
+    uSunSize: { value: 0.026 },
+    uSunGlow: { value: 1.0 },
+    uBandHard: { value: 0.55 },   // 色带硬度：越大越「画」
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: false,
+    fog: false,
+    vertexShader: /* glsl */`
+      varying vec3 vDir;
+      void main(){
+        vDir = normalize((modelMatrix * vec4(position, 1.0)).xyz);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 uTop, uMid, uBottom, uHorizon, uSunDir, uSunColor;
+      uniform float uSunSize, uSunGlow, uBandHard;
+      varying vec3 vDir;
+
+      void main(){
+        vec3 d = normalize(vDir);
+        float h = d.y;
+
+        // 色带边界随 uBandHard 收窄：越窄越像「画上去的」
+        float w = mix( 0.14, 0.020, uBandHard );
+
+        float t1 = smoothstep( -0.02 - w, -0.02 + w, h );   // 地平线 → 低空
+        float t2 = smoothstep(  0.15 - w,  0.15 + w, h );   // 低空 → 中空
+        float t3 = smoothstep(  0.50 - w,  0.50 + w, h );   // 中空 → 天顶
+
+        vec3 col = mix( uHorizon, uBottom, t1 );
+        col = mix( col, uMid, t2 );
+        col = mix( col, uTop, t3 );
+
+        // 太阳：硬边圆盘 + 一圈柔和光晕
+        float sd = dot( d, normalize( uSunDir ) );
+        float disc = smoothstep( 1.0 - uSunSize, 1.0 - uSunSize * 0.72, sd );
+        float halo = pow( max( sd, 0.0 ), 90.0 ) * 0.55 * uSunGlow;
+        float halo2 = pow( max( sd, 0.0 ), 8.0 ) * 0.10 * uSunGlow;
+        col += uSunColor * ( disc * 1.4 + halo + halo2 );
+
+        gl_FragColor = vec4( col, 1.0 );
+      }
+    `,
+  });
+  const sky = new THREE.Mesh(geo, mat);
+  sky.frustumCulled = false;
+  sky.renderOrder = -100;
+
+  return {
+    object: sky,
+    applyTheme(w) {
+      const t = SKY_PRESETS[w.id] || SKY_PRESETS.day;
+      uniforms.uTop.value.setHex(t.top);
+      uniforms.uMid.value.setHex(t.mid);
+      uniforms.uBottom.value.setHex(t.bottom);
+      uniforms.uHorizon.value.setHex(t.horizon);
+      uniforms.uSunColor.value.setHex(t.sun);
+      uniforms.uSunDir.value.set(...w.sunDir).normalize();
+      uniforms.uSunSize.value = t.sunSize;
+      uniforms.uSunGlow.value = t.sunGlow;
+      uniforms.uBandHard.value = t.bandHard ?? 0.55;
+    },
+  };
+}
+
+const SKY_PRESETS = {
+  // 白天的天顶要够深：一片浅蓝会显得没层次。
+  // 地平线的暖白是关键——它把「天空」和「远处的地面」缝在一起。
+  day: {
+    top: 0x2b7fd4, mid: 0x74c2f0, bottom: 0xbce0f4, horizon: 0xd8e8e8,
+    sun: 0xfff6c8, sunSize: 0.024, sunGlow: 1.0, bandHard: 0.60,
+  },
+  night: {
+    top: 0x0b1630, mid: 0x1c3460, bottom: 0x3c5c8c, horizon: 0x6a86ac,
+    sun: 0xd8e8ff, sunSize: 0.030, sunGlow: 0.55, bandHard: 0.45,
+  },
+  rain: {
+    top: 0x5f7288, mid: 0x8b9fb4, bottom: 0xbccbd8, horizon: 0xd8e0e6,
+    sun: 0xe0e8f0, sunSize: 0.018, sunGlow: 0.30, bandHard: 0.35,
+  },
+  snow: {
+    top: 0x8eaecb, mid: 0xbcd4e6, bottom: 0xe4f0f8, horizon: 0xf4f8fc,
+    sun: 0xf8fcff, sunSize: 0.020, sunGlow: 0.70, bandHard: 0.40,
+  },
+};
+
+/* ══════════════════════════════════════════════════════════
+   卡通云
+   3D 动画的云是「积云」：底部平、顶部一团团鼓起来，
+   受光面亮白、背光面偏冷蓝。
+
+   旧做法是压扁的球（scale.y=0.62）+ 一片更扁的阴影贴片，
+   结果在夜里变成一排飞碟。现在改成：
+   用真实球体堆出积云形状，交给阶梯光照去打光，
+   底部单独一层冷色，形成「云底阴影」。
+   ══════════════════════════════════════════════════════════ */
+export function createToonClouds(count = 22) {
+  const group = new THREE.Group();
+
+  // 云体：卡通材质，受太阳光。rim 关掉（大面积球体会整片发白）
+  const bodyMat = new THREE.MeshToonMaterial({
+    color: 0xffffff,
+    gradientMap: null,
+    fog: false,
+    emissive: 0x8fa8c8,
+    emissiveIntensity: 0.10,
+  });
+  // 云底：单独的冷色层，压在最下面
+  const baseMat = new THREE.MeshToonMaterial({
+    color: 0xdfe8f4,
+    fog: false,
+    emissive: 0x7f94b4,
+    emissiveIntensity: 0.14,
+  });
+
+  const clouds = [];
+
+  // 一朵积云：底部一排在 y=0，顶部球体往上堆并缩小
+  const makeCloud = () => {
+    const g = new THREE.Group();
+    const puffs = [];
+
+    // 底部：3~5 个横向排开的扁球，形成平坦的云底
+    const nb = 3 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < nb; i++) {
+      const r = 10 + Math.random() * 6;
+      const t = nb === 1 ? 0.5 : i / (nb - 1);
+      puffs.push({
+        x: (t - 0.5) * nb * r * 1.05,
+        y: r * 0.34,
+        z: (Math.random() - 0.5) * r * 0.5,
+        r,
+        sy: 0.62,
+      });
+    }
+    // 顶部：2~4 个更小的球，往上鼓
+    const nt = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < nt; i++) {
+      const r = 7 + Math.random() * 6;
+      puffs.push({
+        x: (Math.random() - 0.5) * nb * 8,
+        y: 8 + Math.random() * 7,
+        z: (Math.random() - 0.5) * 8,
+        r,
+        sy: 0.92,
+      });
+    }
+
+    const body = new THREE.Group();
+    for (const p of puffs) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(p.r, 12, 9), bodyMat);
+      m.position.set(p.x, p.y, p.z);
+      m.scale.set(1, p.sy, 1);
+      body.add(m);
+    }
+    g.add(body);
+
+    // 云底：一条压在 y≈0 的冷色薄层
+    const span = nb * 11;
+    const base = new THREE.Mesh(new THREE.SphereGeometry(span * 0.5, 14, 7), baseMat);
+    base.position.set(0, 1.2, 0);
+    base.scale.set(1, 0.26, 0.62);
+    g.add(base);
+
+    return g;
+  };
+
+  for (let i = 0; i < count; i++) {
+    const cg = makeCloud();
+    const s = 0.55 + Math.random() * 0.75;
+    cg.scale.setScalar(s);
+    cg.position.set(
+      -1000 + Math.random() * 2000,
+      150 + Math.random() * 170,
+      -900 - Math.random() * 500,
+    );
+    cg.rotation.y = Math.random() * Math.PI * 2;
+    cg.userData = { speed: 0.5 + Math.random() * 1.0 };
+    group.add(cg);
+    clouds.push(cg);
+  }
+
+  return {
+    object: group,
+    setOpacity(v) { group.visible = v > 0.01; },
+    applyTheme(w) {
+      const night = w.id === 'night';
+      const rain = w.id === 'rain';
+      const snow = w.snow > 0;
+      bodyMat.color.setHex(night ? 0x3c4e6e : rain ? 0xa8b8c8 : 0xffffff);
+      baseMat.color.setHex(night ? 0x28354e : rain ? 0x8a9cae : 0xd8e4f2);
+      bodyMat.emissiveIntensity = night ? 0.05 : rain ? 0.08 : 0.10;
+      baseMat.emissiveIntensity = night ? 0.06 : 0.14;
+      // 雪天云最厚，不隐藏
+      group.visible = true;
+    },
+    update(dt, speed, time) {
+      for (const c of clouds) {
+        c.position.x += c.userData.speed * dt;
+        if (c.position.x > 1050) c.position.x = -1050;
+      }
+    },
+  };
+}
+
+/* ══════════════════════════════════════════════════════════
    趣味粒子层
    治愈系的关键不是「写实」，而是场景里始终有生命在动。
    白天：飘絮 / 花粉；夜里：萤火虫；两者都用同一套 sprite 系统。
@@ -533,7 +761,8 @@ export function createHeadlight() {
   const group = new THREE.Group();
 
   // 主光：照亮前方路面
-  const spot = new THREE.SpotLight(0xfff0d0, 0, 42, 0.52, 0.55, 1.4);
+  // 角度调大、衰减更柔：卡通场景里不要「聚光灯白斑」
+  const spot = new THREE.SpotLight(0xfff3d8, 0, 46, 0.86, 0.95, 1.0);
   spot.position.set(0, 0.70, -0.45);
   spot.target.position.set(0, 0, -14);
   group.add(spot, spot.target);
@@ -583,8 +812,8 @@ export function createHeadlight() {
       group.position.set(0, 0, 0);
     },
     setIntensity(v) {
-      spot.intensity = v * 34;
-      near.intensity = v * 2.2;
+      spot.intensity = v * 14;
+      near.intensity = v * 1.1;
       coneMat.uniforms.uOpacity.value = v;
       group.visible = v > 0.01;
     },

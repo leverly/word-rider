@@ -9,15 +9,22 @@ export const WEATHERS = {
     skyIntensity: 0.62,
     bgIntensity: 1.0,
     light: {
-      // 治愈系光比：柔和直射 + 强天光填充（阴影里也要有颜色）
-      hemiSky: 0xd4e8f8, hemiGround: 0x7a8a5c, hemiInt: 0.62,
-      sunColor: 0xfff6e2, sunInt: 1.15,
-      fillColor: 0xbcd8f0, fillInt: 0.34,
+      // 卡通要的是「光比大」，不是「整体亮」。
+      // 提高直射的同时必须压低天光与曝光，否则整屏冲白。
+      // 实测：太阳 1.5 / 天光 0.5 / 曝光 0.92 是明暗分明又不炸的点。
+      hemiSky: 0xcfe8ff, hemiGround: 0x8fa060, hemiInt: 0.50,
+      sunColor: 0xfff4d8, sunInt: 1.55,
+      fillColor: 0xa8ccf0, fillInt: 0.16,
     },
-    sunDir: [-0.62, 0.66, 0.42],
-    fog: { color: 0xcfe4f4, near: 420, far: 1600 },
-    exposure: 1.06,
-    grade: { saturation: 1.10, contrast: 1.05, vignette: 0.40 },
+    // z 必须为正：太阳在相机这一侧（身后偏上），
+    // 相机看到的那一面才是受光面。z 取负会让骑手变成剪影。
+    // 阴影因此落在骑手前方（画面上方），正好补出纵深。
+    sunDir: [-0.58, 0.70, 0.44],
+    // 雾要极轻：雾会吃掉饱和度，是「远处发灰」的元凶。
+    // 只在极远处留一层空气感，颜色取天空的低空色。
+    fog: { color: 0xc4dcee, near: 900, far: 2400 },
+    exposure: 0.92,
+    grade: { saturation: 1.20, contrast: 1.06, vignette: 0.16 },
     roadWet: 0.06,
     lampOn: false,
     stars: 0, moon: 0,
@@ -32,15 +39,16 @@ export const WEATHERS = {
     skyIntensity: 0.85,
     bgIntensity: 1.0,
     light: {
-      // 治愈系夜色：温柔的蓝紫月光 + 充足天光，不留死黑
-      hemiSky: 0x6a86c8, hemiGround: 0x2e3e50, hemiInt: 0.86,
-      sunColor: 0xbcd4ff, sunInt: 0.55,
-      fillColor: 0x8098d0, fillInt: 0.42,
+      // 动画夜色：月光要能分出「受光面 / 背光面」，
+      // 天光负责把暗部提到蓝紫而不是黑。
+      hemiSky: 0x5c78c0, hemiGround: 0x2a3a4e, hemiInt: 0.70,
+      sunColor: 0xc8dcff, sunInt: 0.95,
+      fillColor: 0x7890c8, fillInt: 0.22,
     },
-    sunDir: [0.52, 0.62, 0.58],
-    fog: { color: 0x1e3050, near: 260, far: 1250 },
-    exposure: 1.22,
-    grade: { saturation: 1.02, contrast: 1.10, vignette: 0.62 },
+    sunDir: [0.50, 0.68, 0.52],
+    fog: { color: 0x2a3f60, near: 700, far: 2100 },
+    exposure: 1.05,
+    grade: { saturation: 1.10, contrast: 1.06, vignette: 0.20 },
     roadWet: 0.30,
     lampOn: true,
     stars: 0.9, moon: 1,
@@ -55,14 +63,17 @@ export const WEATHERS = {
     skyIntensity: 0.62,
     bgIntensity: 0.82,
     light: {
-      hemiSky: 0x8ea4ba, hemiGround: 0x38443f, hemiInt: 0.22,
-      sunColor: 0xbcc8d4, sunInt: 0.42,
-      fillColor: 0x8ea2b6, fillInt: 0.14,
+      // 卡通渲染对弱光很敏感：阴天也要保证足够的环境填充，
+      // 否则阶梯光照会把树压成纯黑剪影
+      hemiSky: 0xa8c4dc, hemiGround: 0x5a6a62, hemiInt: 0.72,
+      sunColor: 0xdae6f2, sunInt: 0.80,
+      fillColor: 0xa8c4dc, fillInt: 0.20,
     },
-    sunDir: [-0.44, 0.80, 0.40],
-    fog: { color: 0xb8c8d8, near: 180, far: 900 },
-    exposure: 1.05,
-    grade: { saturation: 0.94, contrast: 1.06, vignette: 0.50 },
+    sunDir: [-0.42, 0.80, 0.44],
+    // 雨天保留较重的雾：这是「雨幕」的一部分，不是灰
+    fog: { color: 0xb8c8d8, near: 260, far: 1100 },
+    exposure: 0.94,
+    grade: { saturation: 0.92, contrast: 1.04, vignette: 0.20 },
     roadWet: 0.92,          // 近满湿：镜面反射雨天路面
     lampOn: true,
     stars: 0, moon: 0,
@@ -77,14 +88,15 @@ export const WEATHERS = {
     skyIntensity: 0.42,
     bgIntensity: 0.72,
     light: {
-      hemiSky: 0xc8d8e8, hemiGround: 0x8c9ca8, hemiInt: 0.24,
-      sunColor: 0xe8f0fa, sunInt: 0.78,
+      hemiSky: 0xc8dcf0, hemiGround: 0x96a6b4, hemiInt: 0.58,
+      sunColor: 0xeef4fc, sunInt: 0.90,
       fillColor: 0xb8cade, fillInt: 0.16,
     },
-    sunDir: [-0.50, 0.74, 0.44],
-    fog: { color: 0xcfdde9, near: 110, far: 700 },
-    exposure: 0.98,
-    grade: { saturation: 0.88, contrast: 0.99, vignette: 0.36 },
+    sunDir: [-0.48, 0.76, 0.46],
+    // 雪天雾最重：雪幕遮住远处是真实且好看的
+    fog: { color: 0xdce8f0, near: 180, far: 900 },
+    exposure: 0.86,
+    grade: { saturation: 0.96, contrast: 1.03, vignette: 0.18 },
     roadWet: 0.30,
     lampOn: true,
     stars: 0, moon: 0,

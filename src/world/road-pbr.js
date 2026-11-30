@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { loadTexture } from './assets.js';
+import { toonMaterial } from './toon.js';
 
 const ROAD_LEN = 1600;
 const Z_FAR = -ROAD_LEN * 0.75;
@@ -22,6 +23,36 @@ function uvScaleFor(geo, metersPerTile) {
     uv.setXY(i, pos.getX(i) / metersPerTile, pos.getZ(i) / metersPerTile);
   }
   uv.needsUpdate = true;
+}
+
+/* ══════════════════════════════════════════════════════════
+   地形高度
+   景物（树 / 草 / 石头）必须和地面采样同一套函数，
+   否则远处的东西会悬空或埋进土里。
+
+   ⚠️ 起坡距离必须大于网格间距：
+   地面网格是 GROUND_SEG 段铺满 GROUND_SIZE，一格 = GROUND_SIZE/GROUND_SEG。
+   如果缓坡从「离路 6m」就开始，而一格有 12m，那么 x=0 的顶点（高度 0）
+   和 x=12 的顶点（高度 3m）之间会被线性插值 —— 路边缘（x=7.2）就被
+   抬到 1.8m，草坡直接把路面埋掉一半。起坡点必须落在「至少一格之外」。
+   ══════════════════════════════════════════════════════════ */
+export const GROUND_SIZE = 2400;
+// 细分必须够密：一格 = GROUND_SIZE / GROUND_SEG。
+// 220 段（一格 11m）时缓坡才平滑，但 4.8 万个顶点 × 每帧阴影 pass 太重，
+// 截图脚本会超时。折中到 150 段（一格 16m），
+// 同时把起坡距离提到一格之外，避免路边缘被插值抬起。
+export const GROUND_SEG = 150;              // 一格约 16m
+const RISE_START = 24;                      // 离路面多远才开始起坡（米）
+const RISE_END = 150;                       // 到这个距离达到完整起伏
+
+export function terrainHeight(x, z, roadHalf) {
+  const distRoad = Math.abs(x) - roadHalf;
+  const w = THREE.MathUtils.smoothstep(distRoad, RISE_START, RISE_END);
+  if (w <= 0) return 0;
+  const h1 = Math.sin(x * 0.0043 + 1.2) * Math.cos(z * 0.0038 - 0.7);
+  const h2 = Math.sin(x * 0.0130 - 2.1) * Math.cos(z * 0.0110 + 1.6);
+  const rise = (h1 * 0.72 + h2 * 0.28) * 34;
+  return Math.max(0, rise) * w;
 }
 
 /**
@@ -58,21 +89,41 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   /* ══════════════════════════════════════════════════════
      地面：草 / 雪
      ══════════════════════════════════════════════════════ */
-  const groundGeo = new THREE.PlaneGeometry(2400, 2400, 64, 64);
+  // 大平面 + 足够密的细分。细分密度直接决定缓坡的平滑度，
+  // 也决定「路边缘会不会被插值抬起来」（见 terrainHeight 的说明）。
+  const groundGeo = new THREE.PlaneGeometry(
+    GROUND_SIZE, GROUND_SIZE, GROUND_SEG, GROUND_SEG,
+  );
   groundGeo.rotateX(-Math.PI / 2);
+  // 地面不投阴影（它自己不挡光），只接收——省掉一次 shadow pass
+  groundGeo.attributes.position.setUsage(THREE.StaticDrawUsage);
+
+  // ── 起伏：平坦地面一直铺到地平线是「假」的最大来源 ──
+  // 3D 动画的草地一定有缓坡：远处的小丘把地平线切成不规则的线，
+  // 画面立刻有了纵深。道路本身必须保持水平，所以只在离路 6m 外
+  // 才开始抬升，且只往上不往下（往下会让路面悬空）。
+  {
+    const gp = groundGeo.attributes.position;
+    for (let i = 0; i < gp.count; i++) {
+      // 注意：几何在 rotateX 之后，平面局部坐标里 z 对应世界 z，
+      // 而整块地面随后还会被整体平移，所以这里用「局部坐标 + 世界偏移」
+      // 的方式算高度，才能和 terrainHeight 对齐。
+      gp.setY(i, terrainHeight(gp.getX(i), gp.getZ(i) + Z_FAR * 0.5, roadHalf));
+    }
+    gp.needsUpdate = true;
+    groundGeo.computeVertexNormals();
+  }
+
   uvScaleFor(groundGeo, isSnow ? 26 : 14);
 
-  const groundMat = new THREE.MeshStandardMaterial({
-    map: isSnow ? snowC : grassC,
-    normalMap: isSnow ? snowN : grassN,
-    roughnessMap: isSnow ? null : grassR,
-    normalScale: new THREE.Vector2(isSnow ? 0.28 : 0.75, isSnow ? 0.28 : 0.75),
-    roughness: isSnow ? 0.78 : 0.86,
-    metalness: 0.0,
-    // 雪地是高反照率白色；草地按天气调暗
-    color: isSnow ? 0xffffff : (isNight ? 0x5e7a6a : 0xa8e87e),
-    envMapIntensity: isSnow ? 1.0 : 0.95,
-  });
+  // 卡通地面：不要照片贴图。照片的细碎噪声是「写实感」和「脏」的来源。
+  // 用平涂绿 + 顶点色做出色块变化，这才是手绘感。
+  // 草地基色：不能太荧光。0x8ccf6a 在 sRGB 里接近荧光绿，
+  // 而动画里的草是「带黄的绿」或「带青的绿」，明度稍低一点反而更耐看。
+  const groundMat = toonMaterial(
+    isSnow ? 0xeef6ff : (isNight ? 0x3f5a4c : 0x6cb85c),
+    { fog: true, rim: 0 },
+  );
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(0, -0.02, Z_FAR * 0.5);
   ground.receiveShadow = true;
@@ -87,11 +138,13 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
       const n = Math.sin(x * 0.021) * Math.cos(z * 0.017)
         + Math.sin(x * 0.008 + 1.7) * 0.6;
       const t = THREE.MathUtils.clamp((n + 1.6) / 3.2, 0, 1);
-      // 轻微的黄绿/深绿变化，平均值不超过 1
-      // 治愈系草地：黄绿 ↔ 青绿的轻微变化，整体偏亮
-      colors[i * 3] = 0.94 + t * 0.12;
-      colors[i * 3 + 1] = 1.00 + t * 0.02;
-      colors[i * 3 + 2] = 0.82 + t * 0.16;
+      // 卡通草地：三种绿来回切换形成色块，不是平滑渐变。
+      // 三档之间要有色相差（黄绿 ↔ 中绿 ↔ 青绿），
+      // 只调亮度会显得像脏了。
+      const step = Math.floor(t * 3) / 2;   // 0, 0.5, 1 三档
+      colors[i * 3] = 0.84 + step * 0.26;        // R：低档偏黄
+      colors[i * 3 + 1] = 1.00 + step * 0.00;
+      colors[i * 3 + 2] = 0.58 + step * 0.36;    // B：高档偏青
     }
     groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     groundMat.vertexColors = true;
@@ -105,19 +158,10 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   roadGeo.rotateX(-Math.PI / 2);
   uvScaleFor(roadGeo, 7.0);
 
-  // 湿滑：粗糙度整体压暗（光滑）+ 一点金属感让envmap反射出现
   const wet = W.roadWet;
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltC,
-    normalMap: asphaltN,
-    roughnessMap: asphaltR,
-    normalScale: new THREE.Vector2(0.55 - wet * 0.18, 0.55 - wet * 0.18),
-    // 基础已带一点湿光：NFS 的路面从不是纯哑光
-    roughness: 0.78 - wet * 0.42,
-    metalness: 0.04 + wet * 0.20,
-    color: new THREE.Color().setRGB(0.72, 0.71, 0.70),
-    envMapIntensity: 0.7 + wet * 1.3,
-  });
+  // 卡通路面：平涂，湿滑靠颜色变深来表达（不是靠 PBR 反射）
+  const roadBase = isNight ? 0x3a3d48 : 0x74787f;
+  const roadMat = toonMaterial(roadBase, { fog: true });
 
   const road = new THREE.Mesh(roadGeo, roadMat);
   road.position.set(0, 0, (Z_FAR + Z_NEAR) * 0.5);
@@ -125,14 +169,7 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   root.add(road);
 
   /* ── 路肩（水泥板） ─────────────────────────────────── */
-  const shoulderMat = new THREE.MeshStandardMaterial({
-    map: asphaltC,
-    normalMap: asphaltN,
-    normalScale: new THREE.Vector2(0.3, 0.3),
-    color: new THREE.Color().setRGB(0.62, 0.60, 0.56),
-    roughness: 0.86,
-    metalness: 0,
-  });
+  const shoulderMat = toonMaterial(isSnow ? 0xeef4fa : 0xd8d2c0, { fog: true });
   const shoulderGeo = new THREE.BoxGeometry(1.5, 0.16, ROAD_LEN, 1, 1, 1);
   uvScaleFor(shoulderGeo, 4.0);
   for (const s of [-1, 1]) {
@@ -146,12 +183,8 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   /* ── 路缘石（红白相间，但要做得像真石头） ───────────── */
   const kerbGeo = new THREE.BoxGeometry(0.28, 0.20, 4.2);
   uvScaleFor(kerbGeo, 2.0);
-  const kerbRed = new THREE.MeshStandardMaterial({
-    map: asphaltC, color: new THREE.Color().setRGB(0.62, 0.10, 0.09), roughness: 0.72,
-  });
-  const kerbWhite = new THREE.MeshStandardMaterial({
-    map: asphaltC, color: new THREE.Color().setRGB(0.88, 0.87, 0.84), roughness: 0.70,
-  });
+  const kerbRed = toonMaterial(0xf2705a, { fog: true });
+  const kerbWhite = toonMaterial(0xfdfbf4, { fog: true });
   const KERB_STEP = 4.4;
   const KERB_COUNT = Math.ceil(ROAD_LEN / KERB_STEP);
   const kerbInstances = [];
@@ -186,13 +219,11 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   /* ══════════════════════════════════════════════════════
      标线：虚线 + 边线 + 车道序号
      ══════════════════════════════════════════════════════ */
-  // 路面标线是「磨损的白漆」：偏灰、粗糙、不反光，这样才不会过曝成发光条
-  const lineMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color().setRGB(0.52, 0.53, 0.50),
-    roughness: 0.90, metalness: 0,
-    envMapIntensity: 0.28,
-    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-  });
+  // 卡通标线：干净的白/黄，不平滑过渡
+  const lineMat = toonMaterial(0xf6f2e6, { fog: true });
+  lineMat.polygonOffset = true;
+  lineMat.polygonOffsetFactor = -3;
+  lineMat.polygonOffsetUnits = -3;
   const lineGroup = new THREE.Group();
   root.add(lineGroup);
 
@@ -305,28 +336,18 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     const waterN = await loadTexture('assets/tex/rock_normal.webp', {
       repeat: [26, 26],
     });
-    const lakeMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setRGB(0.055, 0.145, 0.230),
-      normalMap: waterN,
-      normalScale: new THREE.Vector2(isSnow ? 0.22 : 0.42, isSnow ? 0.22 : 0.42),
-      roughness: isSnow ? 0.34 : W.id === 'rain' ? 0.14 : 0.09,
-      metalness: 0.06,
-      envMapIntensity: 1.5,
-    });
+    // 卡通水面：一块平涂的蓝，靠颜色和形状说话
+    const lakeMat = toonMaterial(isNight ? 0x1e3a5c : 0x59b8e8, { fog: true });
     const lakeGeo = new THREE.PlaneGeometry(90, ROAD_LEN);
     lakeGeo.rotateX(-Math.PI / 2);
     lake = new THREE.Mesh(lakeGeo, lakeMat);
     lake.position.set(LAKE_X, -0.26, (Z_FAR + Z_NEAR) * 0.5);
+    lake.userData.baseHex = isNight ? 0x1e3a5c : 0x59b8e8;
     lake.receiveShadow = true;
     root.add(lake);
 
     // 岸边沙滩（缓冲带，避免水直接切草地）
-    const shoreMat = new THREE.MeshStandardMaterial({
-      map: rockC, normalMap: rockN,
-      normalScale: new THREE.Vector2(0.5, 0.5),
-      color: new THREE.Color().setRGB(0.86, 0.82, 0.70),
-      roughness: 0.94,
-    });
+    const shoreMat = toonMaterial(0xe8dcc0, { fog: true });
     const shoreGeo = new THREE.PlaneGeometry(9, ROAD_LEN);
     shoreGeo.rotateX(-Math.PI / 2);
     uvScaleFor(shoreGeo, 5);
@@ -356,38 +377,37 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     const tt = f - i0;
     hl.position.x = lx[i0] * (1 - tt) + lx[Math.min(3, i0 + 1)] * tt;
 
-    // 湖面法线缓慢流动（水在动，不是贴图假的）
+    // 卡通水面：颜色极缓慢地明暗呼吸，暗示水在动
     if (lake) {
-      const nm = lake.material.normalMap;
-      nm.offset.y = (time * 0.012) % 1;
-      nm.offset.x = Math.sin(time * 0.07) * 0.02;
+      const baseL = lake.userData.baseLum ?? 1;
+      const pulse = 1 + Math.sin(time * 0.6) * 0.035;
+      lake.material.color.setHex(lake.userData.baseHex);
+      lake.material.color.multiplyScalar(pulse * baseL);
     }
   }
 
   function applyWeather(next) {
-    const wet2 = next.roadWet;
-    roadMat.roughness = 0.78 - wet2 * 0.42;
-    roadMat.metalness = 0.04 + wet2 * 0.20;
-    roadMat.envMapIntensity = 0.7 + wet2 * 1.3;
-    roadMat.normalScale.setScalar(0.55 - wet2 * 0.18);
-
-    hlMat.opacity = next.id === 'night' ? 0.20 : 0.09;
-
-    // 地面材质随天气切换（雪 / 草 / 夜草）
     const snow = next.snow > 0;
     const night = next.id === 'night';
-    groundMat.map = snow ? snowC : grassC;
-    groundMat.normalMap = snow ? snowN : grassN;
-    groundMat.roughnessMap = snow ? null : grassR;
-    groundMat.normalScale.setScalar(snow ? 0.28 : 0.75);
-    groundMat.roughness = snow ? 0.78 : 0.86;
-    groundMat.color.setHex(snow ? 0xffffff : (night ? 0x5e7a6a : 0xa8e87e));
-    groundMat.envMapIntensity = snow ? 1.0 : 0.95;
+    const wet2 = next.roadWet;
+
+    // 卡通化后只需换颜色：湿路面更深、雪地更亮
+    roadMat.color.setHex(
+      night ? 0x343742
+        : snow ? 0x8a8e9a
+          : wet2 > 0.4 ? 0x5c606a : 0x74787f,
+    );
+    hlMat.opacity = night ? 0.20 : 0.09;
+
+    groundMat.color.setHex(snow ? 0xeef6ff : (night ? 0x3f5a4c : 0x6cb85c));
+    // 顶点色只在白天/夜里启用（雪天要纯白，否则会透出草绿）
     groundMat.vertexColors = !snow;
     groundMat.needsUpdate = true;
 
-    // 雪天地面不需要草地色变
-    if (ground.colorAttr) ground.colorAttr.needsUpdate = true;
+    if (lake) {
+      lake.userData.baseHex = night ? 0x1e3a5c : snow ? 0x9cc4dc : 0x59b8e8;
+      lake.material.color.setHex(lake.userData.baseHex);
+    }
   }
 
   function dispose() {

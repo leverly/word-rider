@@ -14,7 +14,9 @@ import { WEATHERS, DEFAULT_WEATHER } from './weather-themes.js';
 import {
   createRain, createSnow, createStars, createHeadlight,
   createPollen, createFireflies, createButterflies,
+  createToonSky, createToonClouds,
 } from './atmosphere.js';
+import { toonifyObject } from './toon.js';
 import { clamp, damp } from '../core/utils.js';
 
 export class World {
@@ -33,7 +35,7 @@ export class World {
       this.theme.fog.color, this.theme.fog.near, this.theme.fog.far,
     );
 
-    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.12, 1600);
+    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.12, 2600);
     this.camera.position.set(CONFIG.laneX[1], CONFIG.camFollowY, CONFIG.camFollowZ);
     this.camera.lookAt(CONFIG.laneX[1], CONFIG.cam.lookY, -CONFIG.cam.lookAhead);
 
@@ -71,6 +73,11 @@ export class World {
     this.snow = createSnow();
     this.stars = createStars();
     this.headlight = createHeadlight();
+    // 卡通天空与云（替代 HDRI 照片背景）
+    this.sky = createToonSky();
+    this.clouds = createToonClouds();
+    this.scene.add(this.sky.object, this.clouds.object);
+
     // 趣味层：白天的飘絮与蝴蝶、夜里的萤火虫
     this.pollen = createPollen();
     this.fireflies = createFireflies();
@@ -94,11 +101,12 @@ export class World {
     // 1. HDRI：背景 + IBL
     const hdr = await loadHDR(this.renderer, `assets/hdri/${this.theme.hdr}.hdr`);
     this.hdrCache[this.theme.hdr] = hdr;
+    // HDRI 只留作环境光（IBL）。背景交给卡通天空穹顶。
+    // 强度压低：IBL 是「照片」的光，太强会把阶梯光照冲平，
+    // 画面的明暗就退回连续渐变（写实感）。
     this.scene.environment = hdr;
-    this.scene.environmentIntensity = this.theme.skyIntensity;
-    this.scene.background = hdr;
-    this.scene.backgroundIntensity = this.theme.bgIntensity;
-    this.scene.backgroundRotation = new THREE.Euler(0, this.theme.skyRot, 0);
+    this.scene.environmentIntensity = 0.30;
+    this.scene.background = null;
 
     // 2. 道路与地形
     this.env = await buildEnvironment(this.scene, this.theme, this.quality);
@@ -347,7 +355,15 @@ export class World {
     if (this.__freeze) return;
     const C = CONFIG.cam;
 
-    this.camera.position.x = damp(this.camera.position.x, bx * C.followX, C.lagLambda, dt);
+    // 横向跟随：damp 的滞后提供换道的「甩感」，但不能无限滞后。
+    // 跨三车道（0→3）时车会横移 10.8m，纯 damp 会把骑手甩出画面边缘
+    // （实测右缘到 128%）。所以滞后量设一个上限：最多落后 C.maxLagX 米，
+    // 超出就硬跟——观感上仍是「车先走、镜头追」，但车永远在画面里。
+    const camXTarget = bx * C.followX + C.sideOffset;
+    const laggedX = damp(this.camera.position.x, camXTarget, C.lagLambda, dt);
+    const lagMax = C.maxLagX ?? 1.4;
+    const lagX = laggedX - camXTarget;
+    this.camera.position.x = camXTarget + clamp(lagX, -lagMax, lagMax);
 
     if (game.lane !== this.camLane) {
       const dir = Math.sign(game.lane - this.camLane) || 1;
@@ -376,7 +392,11 @@ export class World {
     this.camera.fov = damp(this.camera.fov, fovTarget, 4.5, dt);
     this.camera.updateProjectionMatrix();
 
-    const lookX = bx * 0.34 + this.camKick * 1.1;
+    // 注视点横向锁死在相机自己的 x 上：相机永远正对 -Z。
+    // 若注视点取 bx*0.34 而机位取 bx*0.72，两者差出几百毫米的横向偏移
+    // 就变成了偏航角，画面上路面会「歪着跑」，换道时尤其明显。
+    // camKick 仍保留一点横向摆头，那是换道瞬间的「甩」，幅度很小且会衰减。
+    const lookX = this.camera.position.x + this.camKick * 0.35 - C.lookBack;
     this.camera.lookAt(lookX, C.lookY + hud.speedRatio * 0.34, -C.lookAhead);
 
     const targetRoll = -this.steer * C.rollAmount - this.camKick * 0.05;
@@ -406,6 +426,7 @@ export class World {
     this.pollen.update(dt, game.speed, time, this.camera);
     this.fireflies.update(dt, game.speed, time, this.camera);
     this.butterflies.update(dt, game.speed, time, this.camera);
+    this.clouds?.update(dt, game.speed, time);
     this.headlight.object.position.set(0, 0.62, -0.5);
 
     const u = this.gradePass.uniforms;
@@ -484,19 +505,13 @@ export class World {
       }
     }
     if (hdr) this.scene.environment = hdr;
-    this.scene.environmentIntensity = w.skyIntensity;
-    this.scene.backgroundRotation = new THREE.Euler(0, w.skyRot, 0);
-
-    // 背景策略：
-    //  白天 / 雨 / 雪 → 直接用 HDRI 当天空（云层是真实照片）
-    //  夜晚 → 纯深色背景（HDRI 的暗部经 ACES 仍会抬成灰白，且星星用独立粒子更可控）
-    if (w.id === 'night') {
-      this.scene.background = new THREE.Color(0x05080f);
-      this.scene.backgroundIntensity = 1;
-    } else {
-      this.scene.background = hdr || this.scene.background;
-      this.scene.backgroundIntensity = w.bgIntensity;
-    }
+    // 卡通化的关键在于：环境光只作为补光，不能主导画面明暗。
+    // 0.30 是实测的平衡点：再高阶梯会被抹平，再低暗部会失去颜色。
+    this.scene.environmentIntensity = 0.30;
+    // 背景始终是卡通穹顶（HDRI 照片天空已弃用）
+    this.scene.background = null;
+    this.sky?.applyTheme(w);
+    this.clouds?.applyTheme(w);
 
     this.lights.applyTheme(w);
     this.lights.sun.userData.dir.set(...w.sunDir).normalize();

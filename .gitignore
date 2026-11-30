@@ -21,6 +21,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Python 字节码（Blender 脚本运行时产生）
+__pycache__/
+*.pyc
+
 # 词库生成脚本的源数据缓存（ECDICT / Tatoeba，约 180MB）
 .cache/
 
