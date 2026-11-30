@@ -41,13 +41,15 @@ export const WEATHERS = {
     light: {
       // 动画夜色：月光要能分出「受光面 / 背光面」，
       // 天光负责把暗部提到蓝紫而不是黑。
-      hemiSky: 0x5c78c0, hemiGround: 0x2a3a4e, hemiInt: 0.70,
-      sunColor: 0xc8dcff, sunInt: 0.95,
-      fillColor: 0x7890c8, fillInt: 0.22,
+      // 天光给足：卡通夜景的草地是「深蓝绿」，不是纯黑。
+      // 只有写实夜景才允许暗部死黑，动画里那会让画面塌掉。
+      hemiSky: 0x6c8ad4, hemiGround: 0x40586e, hemiInt: 1.25,
+      sunColor: 0xc8dcff, sunInt: 1.15,
+      fillColor: 0x8aa4dc, fillInt: 0.40,
     },
     sunDir: [0.50, 0.68, 0.52],
     fog: { color: 0x2a3f60, near: 700, far: 2100 },
-    exposure: 1.05,
+    exposure: 1.16,
     grade: { saturation: 1.10, contrast: 1.06, vignette: 0.20 },
     roadWet: 0.30,
     lampOn: true,

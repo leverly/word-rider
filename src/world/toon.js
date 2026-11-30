@@ -107,6 +107,7 @@ export function toonMaterial(color, opts = {}) {
     opts.emissive ?? '',
     opts.rim ?? 0.13,
     opts.shadowTint ? new THREE.Color(opts.shadowTint).getHex() : '',
+    opts.vertexColors ? 1 : 0,
   ].join('|');
   if (_matCache.has(key)) return _matCache.get(key);
 
@@ -120,6 +121,9 @@ export function toonMaterial(color, opts = {}) {
     emissiveIntensity: opts.emissiveIntensity ?? 1,
   });
   m.flatShading = !!opts.flat;
+  // 顶点色必须在材质创建时就设好：它是 program 的编译期宏（USE_COLOR），
+  // 事后改 needsUpdate 不会重建 program，顶点色会静默失效。
+  m.vertexColors = !!opts.vertexColors;
   if (opts.name) m.name = opts.name;
 
   const shadowTint = opts.shadowTint

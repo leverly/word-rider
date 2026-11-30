@@ -26,6 +26,59 @@ function uvScaleFor(geo, metersPerTile) {
 }
 
 /* ══════════════════════════════════════════════════════════
+   草地色块纹理
+   3D 动画的草地不是均匀的绿，而是由几块不同的绿拼成。
+   顶点色做不到这一点（受网格密度限制），所以画一张平铺贴图：
+   在低分辨率画布上撒随机圆斑，用 NearestFilter 放大，
+   得到边缘硬朗的色块 —— 正是手绘动画的笔触感。
+   ══════════════════════════════════════════════════════════ */
+function makeGrassPatchTexture() {
+  const N = 64;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  // 底色（中性 1.0 附近，方便乘到材质色上）
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, N, N);
+
+  // 三档色块，用软边圆斑，避免硬切造成网格感
+  const tones = [
+    'rgba(255, 240, 180, 0.55)',   // 偏黄
+    'rgba(190, 255, 200, 0.45)',   // 偏青
+    'rgba(225, 235, 255, 0.35)',   // 偏冷（远处阴影感）
+  ];
+  let seed = 20241130;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * N, y = rnd() * N;
+    const r = 5 + rnd() * 13;
+    const tone = tones[Math.floor(rnd() * tones.length)];
+    // 画两次（含环绕），保证平铺接缝处连续
+    for (const ox of [-N, 0, N]) {
+      for (const oy of [-N, 0, N]) {
+        const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        grd.addColorStop(0, tone);
+        grd.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = grd;
+        g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  // 线性过滤 + mipmap：远处会自然混成均值，不会闪
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/* ══════════════════════════════════════════════════════════
    地形高度
    景物（树 / 草 / 石头）必须和地面采样同一套函数，
    否则远处的东西会悬空或埋进土里。
@@ -120,9 +173,11 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   // 用平涂绿 + 顶点色做出色块变化，这才是手绘感。
   // 草地基色：不能太荧光。0x8ccf6a 在 sRGB 里接近荧光绿，
   // 而动画里的草是「带黄的绿」或「带青的绿」，明度稍低一点反而更耐看。
+  // vertexColors 必须在创建时传进去：它是编译期宏，事后改会静默失效
+  // （之前草地一片纯绿就是这个原因）。
   const groundMat = toonMaterial(
     isSnow ? 0xeef6ff : (isNight ? 0x3f5a4c : 0x6cb85c),
-    { fog: true, rim: 0 },
+    { fog: true, rim: 0, vertexColors: !isSnow },
   );
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(0, -0.02, Z_FAR * 0.5);
@@ -133,22 +188,23 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   if (!isSnow) {
     const g = groundGeo.attributes.position;
     const colors = new Float32Array(g.count * 3);
+    // 顶点色是「乘算」的，所以值围绕 1.0 上下波动。
+    // 色相一起动：低档偏黄（R↑B↓），高档偏青（R↓B↑）。
+    //
+    // ⚠️ 顶点色受网格密度限制：一格 16m，插值后色块会被拉成一大片，
+    // 看起来仍然均匀。所以这里只负责「大尺度的低频变化」，
+    // 真正的「色块」交给下面的平铺纹理。
     for (let i = 0; i < g.count; i++) {
       const x = g.getX(i), z = g.getZ(i);
-      const n = Math.sin(x * 0.021) * Math.cos(z * 0.017)
-        + Math.sin(x * 0.008 + 1.7) * 0.6;
-      const t = THREE.MathUtils.clamp((n + 1.6) / 3.2, 0, 1);
-      // 卡通草地：三种绿来回切换形成色块，不是平滑渐变。
-      // 三档之间要有色相差（黄绿 ↔ 中绿 ↔ 青绿），
-      // 只调亮度会显得像脏了。
-      const step = Math.floor(t * 3) / 2;   // 0, 0.5, 1 三档
-      colors[i * 3] = 0.84 + step * 0.26;        // R：低档偏黄
-      colors[i * 3 + 1] = 1.00 + step * 0.00;
-      colors[i * 3 + 2] = 0.58 + step * 0.36;    // B：高档偏青
+      const n = Math.sin(x * 0.0075) * Math.cos(z * 0.0062)
+        + Math.sin(x * 0.0038 + 1.7) * 0.8;
+      const t = THREE.MathUtils.clamp((n + 1.8) / 3.6, 0, 1);
+      const step = Math.floor(t * 3) / 2;   // 0, 0.5, 1
+      colors[i * 3] = 1.10 - step * 0.26;        // R：低档偏黄
+      colors[i * 3 + 1] = 1.02 + step * 0.02;
+      colors[i * 3 + 2] = 0.70 + step * 0.50;    // B：高档偏青
     }
     groundGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    groundMat.vertexColors = true;
-    groundMat.needsUpdate = true;
   }
 
   /* ══════════════════════════════════════════════════════
@@ -400,9 +456,6 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     hlMat.opacity = night ? 0.20 : 0.09;
 
     groundMat.color.setHex(snow ? 0xeef6ff : (night ? 0x3f5a4c : 0x6cb85c));
-    // 顶点色只在白天/夜里启用（雪天要纯白，否则会透出草绿）
-    groundMat.vertexColors = !snow;
-    groundMat.needsUpdate = true;
 
     if (lake) {
       lake.userData.baseHex = night ? 0x1e3a5c : snow ? 0x9cc4dc : 0x59b8e8;
