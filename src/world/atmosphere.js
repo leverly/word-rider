@@ -398,13 +398,14 @@ export function createToonClouds(count = 34) {
   for (let i = 0; i < count; i++) {
     const cg = makeCloud();
     // 云要「远」才像云：贴近相机的大团云会变成贴纸。
-    // 缩小 + 推远，靠数量铺满天空。
-    const s = 0.30 + Math.random() * 0.42;
+    // 但也不能太小太散，否则天空显得空。
+    // 实测 0.45~0.95 的尺寸 + 1100~1800m 的距离最像动画天空。
+    const s = 0.45 + Math.random() * 0.50;
     cg.scale.setScalar(s);
     cg.position.set(
-      -1600 + Math.random() * 3200,
-      190 + Math.random() * 210,
-      -1100 - Math.random() * 700,
+      -1500 + Math.random() * 3000,
+      200 + Math.random() * 200,
+      -1150 - Math.random() * 650,
     );
     cg.rotation.y = Math.random() * Math.PI * 2;
     cg.userData = { speed: 0.5 + Math.random() * 1.0 };

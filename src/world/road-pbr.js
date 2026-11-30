@@ -85,6 +85,53 @@ function makeGrassPatchTexture() {
 }
 
 /* ══════════════════════════════════════════════════════════
+   路面纹理
+   卡通路面不是纯灰：它有「补丁」——深浅不一的沥青块。
+   只用平涂色会让路面变成一块塑料板，缺少质感。
+   画法与草地同理：低分辨率画布 + 软边色斑 + 平铺。
+   ══════════════════════════════════════════════════════════ */
+function makeRoadPatchTexture() {
+  const N = 64;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#f4f4f6';
+  g.fillRect(0, 0, N, N);
+
+  const tones = [
+    'rgba(210, 212, 220, 0.45)',   // 深一点
+    'rgba(255, 255, 255, 0.32)',   // 浅一点
+    'rgba(232, 234, 240, 0.40)',
+  ];
+  let seed = 77123;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 20; i++) {
+    const x = rnd() * N, y = rnd() * N;
+    const r = 6 + rnd() * 15;
+    const tone = tones[Math.floor(rnd() * tones.length)];
+    for (const ox of [-N, 0, N]) {
+      for (const oy of [-N, 0, N]) {
+        const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        grd.addColorStop(0, tone);
+        grd.addColorStop(1, 'rgba(244,244,246,0)');
+        g.fillStyle = grd;
+        g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/* ══════════════════════════════════════════════════════════
    地形高度
    景物（树 / 草 / 石头）必须和地面采样同一套函数，
    否则远处的东西会悬空或埋进土里。
@@ -175,7 +222,9 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
 
   // 草地纹理平铺：一张 64px 的色块图铺满 18m，
   // 这样每个色斑在世界里约 2~4m，是「脚下看得见、远处融成一片」的尺寸。
-  uvScaleFor(groundGeo, isSnow ? 26 : 18);
+  // 平铺尺寸 11m：色斑在世界里约 1.5~2.5m，
+  // 既能在脚下看出色块，远处又会被 mipmap 融成柔和的绿。
+  uvScaleFor(groundGeo, isSnow ? 26 : 11);
 
   // 卡通地面：不要照片贴图。照片的细碎噪声是「写实感」和「脏」的来源。
   // 用平涂绿 + 顶点色做出色块变化，这才是手绘感。
@@ -230,7 +279,9 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   const wet = W.roadWet;
   // 卡通路面：平涂，湿滑靠颜色变深来表达（不是靠 PBR 反射）
   const roadBase = isNight ? 0x3a3d48 : 0x74787f;
-  const roadMat = toonMaterial(roadBase, { fog: true });
+  const roadMat = toonMaterial(roadBase, {
+    fog: true, map: makeRoadPatchTexture(),
+  });
 
   const road = new THREE.Mesh(roadGeo, roadMat);
   road.position.set(0, 0, (Z_FAR + Z_NEAR) * 0.5);
