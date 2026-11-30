@@ -15,25 +15,30 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 /* ══════════════════════════════════════════════════════════
-   最终调色：胶片感（轻微分离色调 + 晕影 + 颗粒）
-   速度感相关的 uniform 保留，与游戏逻辑对接
+   最终调色：赛车游戏配方
+   - 强对比 + 高饱和（NFS 的招牌）
+   - 蓝青阴影 / 暖橙高光（分离色调，最出「电影感」的一步）
+   - 径向速度模糊 + 色散（只在高速时出现，中心保护）
+   - 暗角 + 细颗粒
    ══════════════════════════════════════════════════════════ */
 const GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
-    uSaturation: { value: 1.06 },
-    uContrast: { value: 1.05 },
-    uVignette: { value: 0.42 },
+    uSaturation: { value: 1.12 },
+    uContrast: { value: 1.08 },
+    uVignette: { value: 0.52 },
     uTime: { value: 0 },
     uFlash: { value: 0 },
     uFlashColor: { value: new THREE.Color(0xffffff) },
+    uSpeed: { value: 0 },          // 0..1 实际速度（驱动模糊/色散）
     uSpeedLines: { value: 0 },
     uBoost: { value: 0 },
     uShake: { value: 0 },
     uAberration: { value: 0.0 },
-    uLift: { value: new THREE.Color(0.006, 0.008, 0.012) },   // 阴影抬升（胶片黑不是纯黑）
-    uGain: { value: new THREE.Color(1.02, 1.00, 0.98) },      // 高光微暖
-    uGrain: { value: 0.012 },
+    uGrain: { value: 0.014 },
+    uShadowTint: { value: new THREE.Color(0.30, 0.52, 0.78) },  // 暗部偏青蓝
+    uHighlightTint: { value: new THREE.Color(1.06, 1.00, 0.92) }, // 亮部偏暖
+    uTiltAmount: { value: 0.0302 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -41,11 +46,10 @@ const GRADE_SHADER = {
   `,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
-    uniform float uSaturation, uContrast, uVignette, uTime, uFlash, uSpeedLines;
-    uniform float uBoost, uShake, uAberration, uGrain;
-    uniform vec3 uFlashColor, uLift, uGain;
+    uniform float uSaturation, uContrast, uVignette, uTime, uFlash;
+    uniform float uSpeed, uSpeedLines, uBoost, uShake, uAberration, uGrain;
+    uniform vec3 uFlashColor, uShadowTint, uHighlightTint;
     varying vec2 vUv;
-
 
     float hash(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
 
@@ -53,16 +57,23 @@ const GRADE_SHADER = {
       vec2 uv = vUv;
       vec2 c = uv - 0.5;
       float r2 = dot(c, c);
+      float dist = sqrt(r2);
 
-      // 速度径向模糊：中心保持绝对清晰（题干与选项都在中间），外围拉丝
-      float amt = (uSpeedLines * 0.030 + uBoost * 0.022) * smoothstep(0.05, 0.42, r2);
+      // ── 径向速度模糊 ──
+      // 屏幕上「向后掠过」的东西（路面、树、护栏）要拉丝，
+      // 但屏幕中心（车与前方赛道）必须清晰，否则看不清路和题干。
+      // 用 r2 做权重：中心 22% 半径完全不动。
+      float blurAmt = (uSpeed * uSpeed * 0.048 + uBoost * 0.030);
       vec3 col;
-      if (amt > 0.0015) {
+      if (blurAmt > 0.0012) {
+        float edge = smoothstep(0.020, 0.30, r2);
+        float amt = blurAmt * edge;
+        // 12 次取样，沿「像素→中心」方向拉
         vec3 acc = vec3(0.0);
         float wsum = 0.0;
-        for (int i = 0; i < 7; i++) {
-          float t = float(i) / 6.0;
-          float w = 1.0 - t * 0.62;
+        for (int i = 0; i < 12; i++) {
+          float t = float(i) / 11.0;
+          float w = 1.0 - t * 0.72;
           acc += texture2D(tDiffuse, uv - c * t * amt).rgb * w;
           wsum += w;
         }
@@ -71,37 +82,51 @@ const GRADE_SHADER = {
         col = texture2D(tDiffuse, uv).rgb;
       }
 
-      // 色散：只在高速边缘出现，克制一点
-      float ab = uAberration + uSpeedLines * 0.0008 + uBoost * 0.0010;
+      // ── 色散：高速时边缘 RGB 分离（镜头感）──
+      float ab = uAberration + uSpeed * 0.0022 + uBoost * 0.0016;
       if (ab > 0.0002) {
         vec2 off = c * ab;
-        col.r = mix(col.r, texture2D(tDiffuse, uv + off).r, 0.8);
-        col.b = mix(col.b, texture2D(tDiffuse, uv - off).b, 0.8);
+        col.r = mix(col.r, texture2D(tDiffuse, uv + off).r, 0.85);
+        col.b = mix(col.b, texture2D(tDiffuse, uv - off).b, 0.85);
       }
 
-      // 饱和度 / 对比
+      // ── 色调 ──
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSaturation);
-      col = (col - 0.5) * uContrast + 0.5;
-      // 中间调 S 曲线：让天空有层次，不发灰
+
+      // S 曲线：压暗部、提亮部 → 强对比
       col = clamp(col, vec3(0.0), vec3(1.0));
-      col = col * col * (3.0 - 2.0 * col) * 0.34 + col * 0.66;
+      col = col * col * (3.0 - 2.0 * col);
+      col = mix(col, (col - 0.5) * uContrast + 0.5, 0.55);
+      col = clamp(col, vec3(0.0), vec3(1.0));
 
-      // 胶片曲线：抬阴影 + 压高光
-      col = col * uGain + uLift * (1.0 - col);
+      // ── 分离色调：只改色相不改亮度 ──
+      // 直接 col * tint 会把暗部一起压黑（路面曾掉到 43/255）。
+      // 正确做法：取染色后的色相，再乘回原来的亮度。
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      vec3 tinted = col * uShadowTint;
+      float lumT = dot(tinted, vec3(0.2126, 0.7152, 0.0722));
+      tinted = tinted * (lum / max(lumT, 1e-4));
+      col = mix(col, tinted, (1.0 - lum) * 0.55);
+      // 高光加暖
+      vec3 warm = col * uHighlightTint;
+      float lumW = dot(warm, vec3(0.2126, 0.7152, 0.0722));
+      warm = warm * (lum / max(lumW, 1e-4));
+      col = mix(col, warm, lum * 0.35);
 
-      // 冲刺：冷蓝偏移
-      col = mix(col, col * vec3(0.93, 0.98, 1.12), uBoost * 0.5);
+      // 冲刺：整体冷蓝偏移（氮气感）
+      col = mix(col, col * vec3(0.88, 0.97, 1.18), uBoost * 0.55);
 
-      // 晕影
-      float vig = uVignette + uSpeedLines * 0.18;
-      col *= mix(1.0, smoothstep(0.92, 0.16, r2 * vig * 2.1), 0.62);
+      // ── 暗角：速度越快收得越紧，注意力压向路面 ──
+      float vig = uVignette + uSpeed * 0.26;
+      float v = smoothstep(0.95, 0.10, r2 * vig * 2.0);
+      col *= mix(1.0, v, 0.70);
 
       col = mix(col, uFlashColor, uFlash);
 
-      // 细颗粒（避免大面积纯色出现色带）
+      // 颗粒
       float g = hash(vUv * 1024.0 + fract(uTime)) - 0.5;
-      col += g * (uGrain + uShake * 0.045);
+      col += g * (uGrain + uShake * 0.05);
 
       gl_FragColor = vec4(col, 1.0);
     }
@@ -177,9 +202,9 @@ export function createComposer(renderer, scene, camera, width, height, quality =
   if (quality !== 'low') {
     bloom = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      quality === 'high' ? 0.085 : 0.06,
-      0.34,
-      0.98,
+      quality === 'high' ? 0.42 : 0.30,
+      0.72,
+      0.72,
     );
     composer.addPass(bloom);
   }

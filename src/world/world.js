@@ -32,7 +32,7 @@ export class World {
 
     this.camera = new THREE.PerspectiveCamera(50, width / height, 0.12, 1600);
     this.camera.position.set(CONFIG.laneX[1], CONFIG.camFollowY, CONFIG.camFollowZ);
-    this.camera.lookAt(CONFIG.laneX[1], 1.6, -26);
+    this.camera.lookAt(CONFIG.laneX[1], CONFIG.cam.lookY, -CONFIG.cam.lookAhead);
 
     this.renderer = createRenderer(canvas, width, height, quality);
     const { composer, gradePass, bloomPass, gtaoPass } = createComposer(
@@ -367,7 +367,7 @@ export class World {
     this.camera.updateProjectionMatrix();
 
     const lookX = bx * 0.34 + this.camKick * 1.1;
-    this.camera.lookAt(lookX, 1.30 + hud.speedRatio * 0.28, -C.lookAhead);
+    this.camera.lookAt(lookX, C.lookY + hud.speedRatio * 0.34, -C.lookAhead);
 
     const targetRoll = -this.steer * C.rollAmount - this.camKick * 0.05;
     this.camRoll = damp(this.camRoll, targetRoll, 8, dt);
@@ -400,6 +400,7 @@ export class World {
     u.uFlash.value = game.fx.flash;
     u.uFlashColor.value.setRGB(...game.fx.flashColor);
     u.uSpeedLines.value = game.fx.speedLines;
+    u.uSpeed.value = clamp(hud.speedRatio, 0, 1.15);
     u.uBoost.value = this._nitroV;
     u.uShake.value = game.fx.shake;
 
@@ -432,7 +433,7 @@ export class World {
 
   resetView() {
     this.camera.position.set(CONFIG.laneX[1], CONFIG.camFollowY, CONFIG.camFollowZ);
-    this.camera.lookAt(CONFIG.laneX[1], 1.6, -26);
+    this.camera.lookAt(CONFIG.laneX[1], CONFIG.cam.lookY, -CONFIG.cam.lookAhead);
     this.camera.rotation.z = 0;
     this.camRoll = 0;
     if (this.bike) {

@@ -70,7 +70,7 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     roughness: isSnow ? 0.78 : 0.92,
     metalness: 0.0,
     // 雪地是高反照率白色；草地按天气调暗
-    color: isSnow ? 0xffffff : (isNight ? 0x3a4a44 : 0x9aa892),
+    color: isSnow ? 0xffffff : (isNight ? 0x3a4a44 : 0xc2c49a),
     envMapIntensity: isSnow ? 0.9 : 0.6,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
@@ -111,11 +111,13 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     normalMap: asphaltN,
     roughnessMap: asphaltR,
     normalScale: new THREE.Vector2(0.55 - wet * 0.18, 0.55 - wet * 0.18),
-    roughness: 0.95 - wet * 0.62,
-    metalness: wet * 0.16,
-    color: new THREE.Color().setRGB(0.40, 0.41, 0.44),
-    envMapIntensity: 0.7 + wet * 1.6,
+    // 基础已带一点湿光：NFS 的路面从不是纯哑光
+    roughness: 0.62 - wet * 0.34,
+    metalness: 0.10 + wet * 0.22,
+    color: new THREE.Color().setRGB(0.66, 0.665, 0.68),
+    envMapIntensity: 1.1 + wet * 1.5,
   });
+
   const road = new THREE.Mesh(roadGeo, roadMat);
   road.position.set(0, 0, (Z_FAR + Z_NEAR) * 0.5);
   road.receiveShadow = true;
@@ -363,10 +365,11 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
 
   function applyWeather(next) {
     const wet2 = next.roadWet;
-    roadMat.roughness = 0.95 - wet2 * 0.62;
-    roadMat.metalness = wet2 * 0.16;
-    roadMat.envMapIntensity = 0.7 + wet2 * 1.6;
+    roadMat.roughness = 0.62 - wet2 * 0.34;
+    roadMat.metalness = 0.10 + wet2 * 0.22;
+    roadMat.envMapIntensity = 1.1 + wet2 * 1.5;
     roadMat.normalScale.setScalar(0.55 - wet2 * 0.18);
+
     hlMat.opacity = next.id === 'night' ? 0.20 : 0.09;
 
     // 地面材质随天气切换（雪 / 草 / 夜草）

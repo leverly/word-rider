@@ -19,13 +19,40 @@ function boardTexture(label, colorHex, opts) {
     const hex = '#' + colorHex.toString(16).padStart(6, '0');
     const r = 30;
 
-    // 底色
-    if (state === 'correct') g.fillStyle = '#1ea85a';
-    else if (state === 'wrong') g.fillStyle = '#d63c3c';
-    else if (state === 'disabled') g.fillStyle = '#4a5462';
-    else g.fillStyle = hex;
+    // 底色：深色玻璃 + 车道色只在边缘发光（不是整块纯色）
+    // 满色板在广角镜头里会变成四块鲜艳色卡，像儿童玩具。
+    const base = g.createLinearGradient(0, 4, 0, ch - 4);
+    if (state === 'correct') {
+      base.addColorStop(0, '#0c3a22'); base.addColorStop(1, '#061f13');
+    } else if (state === 'wrong') {
+      base.addColorStop(0, '#3a1012'); base.addColorStop(1, '#21090b');
+    } else if (state === 'disabled') {
+      base.addColorStop(0, '#242a34'); base.addColorStop(1, '#171b22');
+    } else {
+      base.addColorStop(0, '#141c28'); base.addColorStop(1, '#0a1018');
+    }
+    g.fillStyle = base;
     rrPath(g, 4, 4, cw - 8, ch - 8, r);
     g.fill();
+
+    // 车道色：底部一条发光带 + 外描边（点题但不抢戏）
+    g.save();
+    rrPath(g, 4, 4, cw - 8, ch - 8, r);
+    g.clip();
+    const accent = state === 'correct' ? '#22c55e'
+      : state === 'wrong' ? '#ef4444'
+        : state === 'disabled' ? '#5b6779' : hex;
+    const glow = g.createLinearGradient(0, ch - 76, 0, ch - 8);
+    glow.addColorStop(0, 'rgba(0,0,0,0)');
+    glow.addColorStop(1, accent);
+    g.globalAlpha = 0.62;
+    g.fillStyle = glow;
+    g.fillRect(4, ch - 80, cw - 8, 76);
+    g.globalAlpha = 1;
+    // 左侧竖向色条（车道身份）
+    g.fillStyle = accent;
+    g.fillRect(4, 4, 7, ch - 8);
+    g.restore();
 
     // 纵向渐变：上亮下暗（塑料牌面感）
     g.save();
@@ -39,10 +66,10 @@ function boardTexture(label, colorHex, opts) {
     g.fillRect(0, 0, cw, ch);
     g.restore();
 
-    // 内描边
+    // 外描边：选中时亮白，平时用车道色勾边
     g.strokeStyle = state === 'selected' ? '#ffffff'
-      : star ? '#ffe08a' : 'rgba(10,16,26,0.42)';
-    g.lineWidth = state === 'selected' ? 10 : star ? 7 : 5;
+      : star ? '#ffe08a' : 'rgba(120,180,255,0.30)';
+    g.lineWidth = state === 'selected' ? 9 : star ? 6 : 3;
     rrPath(g, 4, 4, cw - 8, ch - 8, r);
     g.stroke();
 
@@ -57,8 +84,9 @@ function boardTexture(label, colorHex, opts) {
     g.fillText(String(num), bx, by + 1);
 
     // 选项文字
-    const dark = colorHex === 0xffc233 && (state === 'idle' || state === 'selected');
-    g.fillStyle = dark ? '#101a2a' : '#ffffff';
+    g.fillStyle = '#f2f6ff';
+    g.shadowColor = state === 'selected' ? '#7fe8ff' : 'rgba(0,0,0,0.85)';
+    g.shadowBlur = state === 'selected' ? 18 : 10;
     let fs = letters ? 104 : 78;
     const maxW = cw - 96 - 30 - (star ? 120 : 20);
     do {
@@ -69,6 +97,7 @@ function boardTexture(label, colorHex, opts) {
     g.textAlign = 'left';
     g.textBaseline = 'middle';
     g.fillText(label, 96, 128);
+    g.shadowBlur = 0;
 
     // 星标
     if (star) {

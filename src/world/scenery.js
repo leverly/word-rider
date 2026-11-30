@@ -116,7 +116,7 @@ export async function buildScenery(scene, weather) {
   const pineP = [], broadP = [], bushP = [], rockP = [], rockBigP = [];
 
   // 沿路 1600 米，每 9m 一组 → 约 178 组
-  const SPACING = 9.0;
+  const SPACING = 5.0;
   const groups = Math.floor(ROAD_LEN / SPACING);
   for (let gi = 0; gi < groups; gi++) {
     const z = Z_NEAR - gi * SPACING - rnd() * SPACING * 0.42;
@@ -124,21 +124,24 @@ export async function buildScenery(scene, weather) {
     for (const side of [-1, 1]) {
       // 左侧靠湖：树更稀疏、更小
       const isLakeSide = side < 0;
-      const density = isLakeSide ? 0.42 : 0.88;
+      // 两侧都要「压过来」：赛道游戏的封闭感来自密集近景
+      const density = isLakeSide ? 0.80 : 0.98;
       if (rnd() > density) continue;
 
       // 距路远近分三档：近景 / 中景 / 远景
       const tier = rnd();
       let dist, scale;
-      if (tier < 0.30) {
-        dist = roadHalf + 3.4 + rnd() * 3.0;
-        scale = 0.78 + rnd() * 0.30;
-      } else if (tier < 0.72) {
-        dist = roadHalf + 8 + rnd() * 14;
-        scale = 0.86 + rnd() * 0.42;
+      if (tier < 0.38) {
+        // 紧贴路边的位置主要放灌木/石头（见下），大树退到 4m 外，
+        // 否则近景的叶片几何会在广角镜头里暴露成「纸片」
+        dist = roadHalf + 4.2 + rnd() * 2.6;
+        scale = 0.85 + rnd() * 0.30;
+      } else if (tier < 0.78) {
+        dist = roadHalf + 5.5 + rnd() * 10;
+        scale = 0.90 + rnd() * 0.48;
       } else {
-        dist = roadHalf + 24 + rnd() * 46;
-        scale = 0.92 + rnd() * 0.55;
+        dist = roadHalf + 16 + rnd() * 38;
+        scale = 0.95 + rnd() * 0.60;
       }
       const x = side * dist;
       const p = { x, z, scale, rot: rnd() * Math.PI * 2 };
@@ -154,10 +157,10 @@ export async function buildScenery(scene, weather) {
         broadP.push(p);
       }
 
-      // 灌木：贴近路边
-      if (rnd() < 0.55) {
+      // 灌木：贴近路边，几乎每格都有（近景密度是速度感的参照物）
+      if (rnd() < 0.92) {
         bushP.push({
-          x: side * (roadHalf + 2.6 + rnd() * 2.2),
+          x: side * (roadHalf + 1.7 + rnd() * 2.6),
           z: z + (rnd() - 0.5) * SPACING * 0.7,
           scale: 0.60 + rnd() * 0.50,
           rot: rnd() * Math.PI * 2,
@@ -165,7 +168,7 @@ export async function buildScenery(scene, weather) {
       }
 
       // 岩石：少量，主要在中远景
-      if (rnd() < 0.14) {
+      if (rnd() < 0.24) {
         (rnd() < 0.7 ? rockP : rockBigP).push({
           x: side * (roadHalf + 5 + rnd() * 22),
           z: z + (rnd() - 0.5) * SPACING,
@@ -280,9 +283,10 @@ export async function buildScenery(scene, weather) {
   const mountainLayers = [];
   const mtnDefs = [
     // 远山必须又远又矮（山脚在地平线附近），否则会像贴在天上的纸片
-    // 山脚沉到地平线以下，只露出山体；越远越蓝灰（空气透视）
-    { z: -1320, xs: [-1300, 1300], n: 8, scale: [1.50, 2.10], y: -128, tint: 0x6f8aab },
-    { z: -880, xs: [-1000, 1050], n: 6, scale: [1.05, 1.55], y: -108, tint: 0x5d7a9c },
+    // 三层山：越近越大越暗，形成两侧向中间收拢的「峡谷感」
+    { z: -1500, xs: [-1600, 1600], n: 10, scale: [2.2, 3.2], y: -150, tint: 0x8aa4c2 },
+    { z: -1050, xs: [-1200, 1250], n: 8, scale: [1.7, 2.5], y: -128, tint: 0x6d88a8 },
+    { z: -700, xs: [-900, 950], n: 6, scale: [1.25, 1.85], y: -100, tint: 0x546f90 },
   ];
 
   for (const def of mtnDefs) {
