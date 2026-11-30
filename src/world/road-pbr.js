@@ -37,22 +37,28 @@ function makeGrassPatchTexture() {
   const cv = document.createElement('canvas');
   cv.width = cv.height = N;
   const g = cv.getContext('2d');
-  // 底色（中性 1.0 附近，方便乘到材质色上）
-  g.fillStyle = '#ffffff';
+  // 底色：略低于 1.0，给色斑留出「变亮」和「变暗」两个方向
+  g.fillStyle = '#f2f7ee';
   g.fillRect(0, 0, N, N);
 
-  // 三档色块，用软边圆斑，避免硬切造成网格感
+  // 三档色块。对比度要够大：贴图是「乘算」的，
+  // 只动几个百分点在 ACES 之后完全看不出来。
+  // 这里直接给出 0.6~1.15 的亮度区间 + 明显的色相偏移。
+  // 关键：色斑必须「叠加但不累积」。用普通 alpha 混合时，
+  // 多个色斑重叠会越乘越暗（出现纯色黑洞）。
+  // 改成先铺一层浅色底，再用 source-over 半透明圆斑，
+  // 且 alpha 控制在 0.35~0.5，保证最暗处仍在 0.55 以上。
   const tones = [
-    'rgba(255, 240, 180, 0.55)',   // 偏黄
-    'rgba(190, 255, 200, 0.45)',   // 偏青
-    'rgba(225, 235, 255, 0.35)',   // 偏冷（远处阴影感）
+    'rgba(215, 255, 150, 0.50)',   // 亮黄绿
+    'rgba(150, 240, 175, 0.45)',   // 青绿
+    'rgba(185, 210, 250, 0.34)',   // 冷蓝（阴影侧）
   ];
   let seed = 20241130;
   const rnd = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 34; i++) {
     const x = rnd() * N, y = rnd() * N;
     const r = 5 + rnd() * 13;
     const tone = tones[Math.floor(rnd() * tones.length)];
@@ -167,7 +173,9 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
     groundGeo.computeVertexNormals();
   }
 
-  uvScaleFor(groundGeo, isSnow ? 26 : 14);
+  // 草地纹理平铺：一张 64px 的色块图铺满 18m，
+  // 这样每个色斑在世界里约 2~4m，是「脚下看得见、远处融成一片」的尺寸。
+  uvScaleFor(groundGeo, isSnow ? 26 : 18);
 
   // 卡通地面：不要照片贴图。照片的细碎噪声是「写实感」和「脏」的来源。
   // 用平涂绿 + 顶点色做出色块变化，这才是手绘感。
@@ -175,9 +183,14 @@ export async function buildEnvironment(scene, weather, quality = 'high') {
   // 而动画里的草是「带黄的绿」或「带青的绿」，明度稍低一点反而更耐看。
   // vertexColors 必须在创建时传进去：它是编译期宏，事后改会静默失效
   // （之前草地一片纯绿就是这个原因）。
+  const grassTex = isSnow ? null : makeGrassPatchTexture();
   const groundMat = toonMaterial(
     isSnow ? 0xeef6ff : (isNight ? 0x3f5a4c : 0x6cb85c),
-    { fog: true, rim: 0, vertexColors: !isSnow },
+    {
+      fog: true, rim: 0,
+      vertexColors: !isSnow,
+      map: grassTex,
+    },
   );
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(0, -0.02, Z_FAR * 0.5);
