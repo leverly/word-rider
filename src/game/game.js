@@ -347,8 +347,9 @@ export class Game {
       coinsEarned: rounds.reduce((a, r) => a + (r.coinsEarned || 0), 0),
       reviewed: new Set(rounds.flatMap(r => r.mistakes.map(m => m.id))).size,
       upgraded: rounds.reduce((a, r) => a + r.upgraded, 0),
-      // 错题汇总（去重）
+      // 错题汇总（展示去重 + 原始列表供错题本累计次数）
       mistakes: dedupeMistakes(rounds.flatMap(r => r.mistakes)),
+      rawMistakes: rounds.flatMap(r => r.mistakes),
       seconds: rounds.reduce((a, r) => a + r.seconds, 0),
     };
   }

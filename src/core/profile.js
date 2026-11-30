@@ -257,11 +257,12 @@ export class Profile {
       if (!wasDone && m.progress >= m.target) completedMissions.push(m);
     }
 
-    // 同步持久化错题本
-    if (bankId && sum.mistakes?.length) {
+    // 同步持久化错题本（用原始错题列表，确保同场多次答错累计准确）
+    const mistakeEntries = sum.rawMistakes || sum.mistakes || [];
+    if (bankId && mistakeEntries.length) {
       const list = this.data.mistakesByBank[bankId] || [];
       const map = new Map(list.map(x => [x.id, x]));
-      for (const m of sum.mistakes) {
+      for (const m of mistakeEntries) {
         const prev = map.get(m.id);
         map.set(m.id, {
           id: m.id,
